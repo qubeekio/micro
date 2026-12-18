@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'self'; style-src 'sha256-t5OPPP63IJgnHkueY5YQb9ua+dRnv3zTT4ueaoRy0NY='; script-src 'sha256-GPSuQBrr+sVdkIIV+NxCBmWtvRLGa72MnpeNpCla/kQ='">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Micro · Private preview</title>
+  <!-- Serve /preview/ directly over HTTPS with Cache-Control: no-store and CSP frame-ancestors 'none'.
+       Proxy only GET /api/v1/preview/content on this origin. Never log Authorization.
+       Recompute the CSP hashes above after editing the inline style or script. -->
+  <style>
+    body {
+      margin: 0 auto;
+      max-width: 44rem;
+      padding: clamp(1.25rem, 5vw, 4rem) 1.25rem 5rem;
+      background: #fcfbf7;
+      color: #242824;
+      font: 1.2rem/1.65 Georgia, serif;
+      overflow-wrap: anywhere;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: .5rem 1rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid #caccc3;
+      color: #545d55;
+      font: .9rem/1.5 system-ui, sans-serif;
+    }
+    strong { color: #25604d; }
+    main { margin-top: clamp(2rem, 6vw, 4rem); }
+    h1 { font-size: clamp(2.2rem, 6vw, 3.6rem); line-height: 1.08; letter-spacing: -.03em; }
+    h2 { margin: 1.6em 0 .4em; font-size: 1.5em; line-height: 1.2; }
+    p, pre { margin: 0; white-space: pre-wrap; }
+    pre { font: .95rem/1.6 ui-monospace, monospace; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Micro · Private preview</strong>
+    <span id="metadata"></span>
+  </header>
+  <main>
+    <p role="status">Loading preview…</p>
+    <noscript>Enable JavaScript and reopen the original preview link.</noscript>
+  </main>
+  <script>
+    'use strict';
+
+    function element(tag, text) {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      return node;
+    }
+
+    function render({ collection, revision, locale, data }) {
+      const article = document.createElement('article');
+      if (locale) article.lang = locale;
+      if (collection === 'articles') {
+        article.append(element('h1', data.title));
+        for (const section of data.sections ?? []) {
+          article.append(element('h2', section.heading));
+          if (section.text) article.append(element('p', section.text));
+        }
+      } else {
+        article.append(element('h1', collection), element('pre', JSON.stringify(data, null, 2)));
+      }
+      document.querySelector('#metadata').textContent =
+        `Revision ${revision}` + (locale ? ` · Locale ${locale}` : '');
+      document.querySelector('main').replaceChildren(article);
+    }
+
+    async function preview() {
+      const fragment = location.hash;
+      history.replaceState(null, '', '/preview/');
+      // Micro signs an unpadded base64url payload with HMAC-SHA256. Only the API verifies it.
+      const match = /^#preview=([A-Za-z0-9_-]{1,4052}\.[A-Za-z0-9_-]{43})$/.exec(fragment);
+      if (!match || !window.isSecureContext || window.top !== window) {
+        document.querySelector('[role=status]').textContent = 'Open the original preview link in a secure tab.';
+        return;
+      }
+      const response = await fetch('/api/v1/preview/content', {
+        method: 'GET',
+        mode: 'same-origin',
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+        headers: { Authorization: `Bearer ${match[1]}` },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error('Preview unavailable');
+      render(await response.json());
+    }
+
+    preview().catch(() => {
+      document.querySelector('[role=status]').textContent =
+        'Preview unavailable. The link may have expired. Ask the editor for a new one.';
+    });
+  </script>
+</body>
+</html>

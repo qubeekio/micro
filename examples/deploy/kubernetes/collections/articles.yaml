@@ -1,0 +1,15 @@
+name: articles
+description: Articles
+fields:
+  title: {type: string, required: true, max: 255}
+  slug: {type: string, required: true, unique: true}
+  notes: {type: markdown, private: true}
+  sections:
+    type: repeater
+    fields:
+      heading: {type: string, required: true}
+      text: {type: markdown}
+search: [title]
+filters: [slug]
+sort: [title]
+defaultSort: title

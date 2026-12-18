@@ -1,0 +1,251 @@
+name: CI
+
+on:
+  push:
+    branches: ['1.x']
+    tags: ['v1.*']
+  # Run untrusted code only with read access, no secrets or persisted credentials.
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref_type == 'tag' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  test:
+    needs: secrets
+    if: needs.secrets.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: golang:1.27.5-trixie
+    env:
+      GOCACHE: /tmp/go-build-cache
+      CGO_ENABLED: '1'
+      GOFLAGS: -mod=readonly
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          MYSQL_ROOT_HOST: '%'
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          MARIADB_ROOT_HOST: '%'
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: micro_test
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        options: >-
+          --health-cmd "pg_isready -U postgres -d micro_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /go/pkg/mod
+            /tmp/go-build-cache
+          key: go-1.27.5-${{ runner.arch }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-1.27.5-${{ runner.arch }}-${{ hashFiles('go.sum') }}-
+      - name: Install libvips headers
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libvips-dev pkg-config
+      - run: make fmt-check
+      - run: go vet ./...
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - name: Govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - run: go test ./...
+      - run: go test -race ./...
+      - name: SQLite, PostgreSQL, MySQL and MariaDB integration
+        env:
+          MICRO_TEST_MYSQL_DSN: root:${{ github.run_id }}-${{ github.run_attempt }}@tcp(mysql:3306)/?charset=utf8mb4
+          MICRO_TEST_MARIADB_DSN: root:${{ github.run_id }}-${{ github.run_attempt }}@tcp(mariadb:3306)/?charset=utf8mb4
+          MICRO_TEST_POSTGRES_DSN: postgres://postgres:${{ github.run_id }}-${{ github.run_attempt }}@postgres:5432/micro_test?sslmode=disable
+        run: go test -tags integration ./internal/store
+      - name: Build with explicit commit metadata
+        run: make build COMMIT="$GITHUB_SHA"
+        env:
+          GOFLAGS: -mod=readonly -buildvcs=false
+
+  secrets:
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      test: ${{ steps.plan.outputs.test }}
+      image: ${{ steps.plan.outputs.image }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check Conventional Commit title for squash merge
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        shell: bash
+        run: |
+          pattern='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([[:alnum:]_./-]+\))?!?: [^[:space:]].*$'
+          [[ "$TITLE" =~ $pattern ]]
+      - name: Select checks
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash .github/plan.sh
+      - name: Gitleaks (full history)
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --log-opts="--all HEAD" .
+
+      - name: Test release safeguards offline
+        run: |
+          bash .github/plan_test.sh
+          bash .github/release_test.sh
+
+  image:
+    needs: secrets
+    if: needs.secrets.outputs.image == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: micro:ci
+          build-args: COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=image-amd64
+          cache-to: type=gha,scope=image-amd64,mode=max
+      - run: bash .github/scan-image.sh micro:ci
+      - name: Verify the Compose quick start on a fresh volume
+        run: bash .github/smoke.sh
+
+  package:
+    if: >-
+      github.event_name == 'push' && github.event.created && !github.event.deleted && !github.event.forced &&
+      github.repository == 'qubeekio/micro' && startsWith(github.ref, 'refs/tags/v1.') &&
+      (github.event.repository.private || vars.MICRO_PUBLIC_RELEASES == 'true')
+    needs: secrets
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        kind: [image, native]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    env:
+      ARCH: ${{ matrix.arch }}
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate tag and architecture
+        id: meta
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && $(dpkg --print-architecture) == "$ARCH" ]]
+          git merge-base --is-ancestor HEAD refs/remotes/origin/1.x
+          echo "date=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.kind == 'native' && '.github/native.Dockerfile' || 'Dockerfile' }}
+          platforms: linux/${{ matrix.arch }}
+          provenance: false
+          labels: io.qubeek.release-run=${{ github.run_id }}
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.meta.outputs.date }}
+          cache-from: type=gha,scope=${{ matrix.kind }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=${{ matrix.kind }}-${{ matrix.arch }},mode=max
+          outputs: type=${{ matrix.kind == 'native' && 'tar' || 'oci' }},dest=${{ runner.temp }}/package.tar
+      - name: Check native archive and compress it
+        if: matrix.kind == 'native'
+        run: |
+          cd "$RUNNER_TEMP"
+          tar -tf package.tar third_party_licenses/modules.txt third_party_licenses/go/LICENSE third_party_licenses/native/LGPL-2.1 >/dev/null
+          gzip -n package.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: micro-${{ matrix.kind }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/package.tar*
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    needs: [secrets, test, package]
+    if: >-
+      !cancelled() && needs.secrets.result == 'success' && needs.package.result == 'success' &&
+      (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.secrets.outputs.test == 'false'))
+    env:
+      MICRO_PUBLIC_RELEASES: ${{ vars.MICRO_PUBLIC_RELEASES }}
+    concurrency: micro-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: micro-*
+          path: ${{ runner.temp }}/packages
+          digest-mismatch: error
+      - name: Prepare verified archives and OCI layouts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static skopeo
+          echo "IMAGE=ghcr.io/qubeekio/micro:${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          cd "$RUNNER_TEMP"
+          mkdir native
+          for arch in amd64 arm64; do
+            mkdir "oci-$arch"
+            tar -xf "packages/micro-image-$arch/package.tar" -C "oci-$arch"
+            cp "packages/micro-native-$arch/package.tar.gz" "native/micro-$GITHUB_REF_NAME-linux-$arch.tar.gz"
+          done
+          cd native
+          sha256sum micro-*.tar.gz > SHA256SUMS
+      - name: Publish versioned image and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/release.sh

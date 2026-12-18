@@ -1,0 +1,95 @@
+# Single SQLite writer. Render through kustomization.yaml for the image and ConfigMap.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: micro-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: micro
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: micro
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: micro
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: micro-registry
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: micro
+          image: registry.example.com/private/micro:1.0.0 # Registry placeholder
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          ports:
+            - name: public
+              containerPort: 8080
+          env:
+            - {name: APP_SCHEMA_DIR, value: /config}
+            - {name: APP_DATA_DIR, value: /data}
+            - {name: APP_DB_DRIVER, value: sqlite}
+            - {name: APP_PUBLIC_ENABLED, value: "true"}
+            - {name: APP_PUBLIC_ADDR, value: ":8080"}
+            # Keep private listeners off the pod IP, even without NetworkPolicy.
+            - {name: APP_MANAGE_ENABLED, value: "true"}
+            - {name: APP_MANAGE_ADDR, value: "127.0.0.1:8081"}
+            - {name: APP_MCP_ENABLED, value: "true"}
+            - {name: APP_MCP_ADDR, value: "127.0.0.1:8082"}
+            - name: APP_TOKEN
+              valueFrom:
+                secretKeyRef: {name: micro-tokens, key: APP_TOKEN}
+            - name: APP_EDITOR_TOKEN
+              valueFrom:
+                secretKeyRef: {name: micro-tokens, key: APP_EDITOR_TOKEN}
+          readinessProbe:
+            httpGet: {path: /readyz, port: public}
+          livenessProbe:
+            httpGet: {path: /healthz, port: public}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: collections, mountPath: /config, readOnly: true}
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: collections
+          configMap:
+            name: micro-collections
+        - name: data
+          persistentVolumeClaim:
+            claimName: micro-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: micro
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: micro
+  ports:
+    - name: public
+      port: 8080
+      targetPort: public

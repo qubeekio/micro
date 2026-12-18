@@ -1,0 +1,83 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/qubeekio/micro/internal/core"
+	"github.com/qubeekio/micro/internal/store"
+)
+
+func TestPreviewLink(t *testing.T) {
+	t.Parallel()
+	fields := map[string]core.Field{"title": {Type: "string"}, "notes": {Type: "string", Private: true}}
+	schema := core.Schema{"posts": {Name: "posts", Fields: fields}}
+	db, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"), schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := PreviewConfig{URL: "https://site.test/review", Secret: strings.Repeat("s", 32)}
+	pub, manage, mcp := New(schema, db, nil, "a", "e", cfg)
+	const issue = "/manage/posts/1/preview"
+	const read = "/api/v1/preview/content"
+	check := func(h http.Handler, method, path, token, rev, body string, want int) string {
+		t.Helper()
+		w := request(h, method, path, token, rev, body)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d", method, path, w.Code, want)
+		}
+		if path == read && (!strings.Contains(w.Header().Get("Cache-Control"), "no-store") || !strings.Contains(w.Header().Get("X-Robots-Tag"), "noindex")) {
+			t.Fatal("cache or indexing permitted")
+		}
+		return w.Body.String()
+	}
+	check(manage, "POST", "/manage/posts", "e", "", `{"title":"first","notes":"secret"}`, 201)
+	check(manage, "POST", issue, "", "1", "", 401)
+	check(manage, "POST", issue, "e", "", "", 428)
+	check(manage, "POST", issue, "e", "1", `{"url":"https://evil.test"}`, 400)
+	check(manage, "POST", issue, "e", "2", "", 404)
+	var link struct {
+		URL, Token string
+		Expires    time.Time `json:"expires_at"`
+	}
+	before := time.Now()
+	body := check(manage, "POST", issue, "e", "1", "", 200)
+	if json.Unmarshal([]byte(body), &link) != nil || link.Token == "" || link.URL != cfg.URL+"#preview="+link.Token || link.Expires.Before(before.Add(previewTTL-time.Second)) || link.Expires.After(time.Now().Add(previewTTL)) {
+		t.Fatal("invalid preview link")
+	}
+	if _, ok := cfg.verify(link.Token, link.Expires); ok {
+		t.Fatal("expired token accepted")
+	}
+	if _, ok := cfg.verify(link.Token, link.Expires.Add(-time.Second)); !ok {
+		t.Fatal("valid token rejected")
+	}
+	check(manage, "PATCH", "/manage/posts/1", "e", "1", `{"title":"second"}`, 200)
+	check(pub, "GET", "/api/v1/posts/1", "", "", "", 404)
+	check(manage, "GET", "/manage/posts/1", link.Token, "", "", 401)
+	for _, bad := range []string{"", "a", "e", link.Token + "x", "x" + link.Token} {
+		check(pub, "GET", read, bad, "", "", 401)
+	}
+	check(pub, "GET", read+"?locale=other", link.Token, "", "", 400)
+	if got := check(pub, "GET", read, link.Token, "", "", 200); strings.TrimSpace(got) != `{"collection":"posts","data":{"title":"first"},"id":1,"revision":1}` {
+		t.Fatal("unexpected preview shape or data")
+	}
+	if got := rpc(mcp, "e", "content_preview", `{"collection":"posts","id":1,"revision":1}`); got.Code != 200 || !strings.Contains(got.Body.String(), cfg.URL+"#preview=") {
+		t.Fatal("MCP preview failed")
+	}
+	rotated := cfg
+	rotated.Secret = strings.Repeat("r", 32)
+	other, _, _ := New(schema, db, nil, "a", "e", rotated)
+	check(other, "GET", read, link.Token, "", "", 401)
+	_, off, _ := New(schema, db, nil, "a", "e")
+	check(off, "POST", issue, "a", "1", "", 404)
+	fields["notes"] = core.Field{Type: "string"}
+	check(pub, "GET", read, link.Token, "", "", 404)
+	fields["notes"] = core.Field{Type: "string", Private: true}
+	check(manage, "DELETE", "/manage/posts/1", "a", "2", "", 200)
+	check(pub, "GET", read, link.Token, "", "", 404)
+}

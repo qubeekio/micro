@@ -1,0 +1,14 @@
+/micro
+/third_party_licenses/
+/bin/
+/data/
+.env*
+!/.env.example
+.micro.env
+*.pem
+*.key
+*.db*
+*.sqlite*
+*.out
+.DS_Store
+.idea/

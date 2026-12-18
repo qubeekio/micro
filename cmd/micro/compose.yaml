@@ -1,0 +1,30 @@
+services:
+  micro:
+    image: ${MICRO_IMAGE:-ghcr.io/qubeekio/micro:1.0.0}
+    restart: unless-stopped
+    env_file: .micro.env
+    environment:
+      APP_PREVIEW_SECRET: ${APP_PREVIEW_SECRET:-}
+      APP_PREVIEW_URL: ${APP_PREVIEW_URL:-}
+      APP_PUBLIC_ENABLED: ${APP_PUBLIC_ENABLED:-true}
+      APP_MANAGE_ENABLED: ${APP_MANAGE_ENABLED:-true}
+      APP_MCP_ENABLED: ${APP_MCP_ENABLED:-true}
+      APP_DB_DRIVER: ${APP_DB_DRIVER:-sqlite}
+      APP_DB_DSN: ${APP_DB_DSN:-}
+      APP_CLAM_ADDR: ${APP_CLAM_ADDR:-}
+    ports:
+      - "127.0.0.1:${PUBLIC_PORT:-8080}:8080"
+      - "127.0.0.1:${MANAGE_PORT:-8081}:8081"
+      - "127.0.0.1:${MCP_PORT:-8082}:8082"
+    volumes:
+      - ./collections:/config:ro
+      - micro-data:/data
+    healthcheck:
+      test: [CMD, micro, healthcheck]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    stop_grace_period: 20s
+volumes:
+  micro-data:

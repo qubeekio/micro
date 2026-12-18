@@ -1,0 +1,30 @@
+[Unit]
+Description=Micro headless CMS
+After=network.target
+
+[Service]
+Type=exec
+User=micro
+Group=micro
+StateDirectory=micro
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/micro
+EnvironmentFile=/etc/micro/.micro.env
+Environment=APP_SCHEMA_DIR=/etc/micro/collections
+Environment=APP_DATA_DIR=/var/lib/micro
+Environment=APP_DB_DRIVER=sqlite
+Environment=APP_PUBLIC_ENABLED=true APP_PUBLIC_ADDR=127.0.0.1:8080
+Environment=APP_MANAGE_ENABLED=true APP_MANAGE_ADDR=127.0.0.1:8081
+Environment=APP_MCP_ENABLED=true APP_MCP_ADDR=127.0.0.1:8082
+ExecStartPre=/usr/local/bin/micro validate
+ExecStart=/usr/local/bin/micro serve
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,47 @@
+services:
+  micro:
+    build: .
+    environment:
+      APP_PUBLIC_ADDR: ":8080"
+      APP_MANAGE_ADDR: ":8081"
+      APP_MCP_ADDR: ":8082"
+      APP_PUBLIC_ENABLED: "${APP_PUBLIC_ENABLED:-true}"
+      APP_MANAGE_ENABLED: "${APP_MANAGE_ENABLED:-true}"
+      APP_MCP_ENABLED: "${APP_MCP_ENABLED:-true}"
+      APP_SCHEMA_DIR: /config
+      APP_DATA_DIR: /data
+      APP_TOKEN: "${APP_TOKEN:-}"
+      APP_EDITOR_TOKEN: "${APP_EDITOR_TOKEN:-}"
+      APP_PREVIEW_SECRET: "${APP_PREVIEW_SECRET:-}"
+      APP_PREVIEW_URL: "${APP_PREVIEW_URL:-}"
+      APP_CLAM_ADDR: "${APP_CLAM_ADDR:-}"
+      APP_DB_DRIVER: "${APP_DB_DRIVER:-sqlite}"
+      APP_DB_DSN: "${APP_DB_DSN:-}"
+    # Allow the 15s HTTP drain to finish before closing storage.
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/micro", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    ports:
+      - target: 8080
+        host_ip: "${PUBLIC_BIND:-127.0.0.1}"
+        published: "${PUBLIC_PORT:-8080}"
+      - target: 8081
+        host_ip: "${MANAGE_BIND:-127.0.0.1}"
+        published: "${MANAGE_PORT:-8081}"
+      - target: 8082
+        host_ip: "${MCP_BIND:-127.0.0.1}"
+        published: "${MCP_PORT:-8082}"
+    volumes:
+      - type: bind
+        source: ./examples/collections
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+      - micro-data:/data
+
+volumes:
+  micro-data:

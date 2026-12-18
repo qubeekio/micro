@@ -1,0 +1,245 @@
+**English** · [Русский](README.ru.md)
+
+![Micro · The CMS for AI agents](.github/assets/micro.jpg)
+
+[![v1.0.0](.github/assets/release.svg)](https://github.com/qubeekio/micro/releases/tag/v1.0.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
+
+[![SQLite](.github/assets/sqlite.svg)](#databases) [![PostgreSQL](.github/assets/postgresql.svg)](#databases) [![MySQL](.github/assets/mysql.svg)](#databases) [![MariaDB](.github/assets/mariadb.svg)](#databases)
+
+**Micro stores the content for your website.** Ask your AI assistant to draft an article, review it, then publish it when you're ready. While you work on the next edit, readers still see the last version you approved.
+
+Your site handles the layout. Micro sends it JSON. You define the fields for each type of content in YAML. An assistant can edit those fields through MCP (Model Context Protocol), or your app can use REST. Micro itself needs no AI provider or API key.
+
+[Quick start](#quick-start) · [Connect an agent](#connect-an-agent) · [Preview links](#preview-links) · [Linux CLI](#native-cli) · [Translations](#translations) · [Go library](#embed-the-core) · [Deployment](examples/deploy/README.md)
+
+## Quick start
+
+You'll publish one article locally. You need Docker with Compose, a Unix shell and curl. No website or AI client is needed for this example.
+
+## Docker Compose
+
+These steps create a new site. If you cloned the repository, see [Run from source](#run-from-source) instead.
+
+Run these commands in the same terminal. `init` creates a project once. After that, use `docker compose up -d --wait` to start it again.
+
+```sh
+mkdir -m 700 my-site && cd my-site
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.0.0 init
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:8080/api/v1/articles
+```
+
+`{"items":[],"total":0}` means the API is ready. Nothing has been published yet. The [articles collection](examples/collections/articles.yaml) in `collections/articles.yaml` defines what an article can contain. Restart Micro after editing it. Compose keeps SQLite and media in a named volume, so `docker compose down` stops the service without erasing your work.
+
+Keep `.micro.env` out of Git and chats. It contains two keys: the editor can save drafts, and the admin can publish them.
+
+### Save a draft
+
+```sh
+APP_EDITOR_TOKEN=$(awk -F= '$1=="APP_EDITOR_TOKEN" {print $2}' .micro.env)
+curl -fsS http://127.0.0.1:8081/manage/articles \
+  -H "Authorization: Bearer $APP_EDITOR_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"title":"Hello","slug":"hello","notes":"Private"}'
+```
+
+Look for `id: 1`, `revision: 1` and `published: false` in the response. Open [the public article list](http://127.0.0.1:8080/api/v1/articles). It's still empty.
+
+### Publish the article
+
+Review the draft first. In `/1/publish`, `1` is the article ID. In `If-Match: 1`, it's the revision you reviewed. If someone edited the draft since then, Micro rejects the request. Read the new draft before trying again.
+
+```sh
+APP_TOKEN=$(awk -F= '$1=="APP_TOKEN" {print $2}' .micro.env)
+curl -fsS -X POST http://127.0.0.1:8081/manage/articles/1/publish \
+  -H "Authorization: Bearer $APP_TOKEN" -H 'If-Match: 1'
+unset APP_TOKEN
+curl -fsS http://127.0.0.1:8080/api/v1/articles
+```
+
+The last command shows exactly what your site receives. Publishing created revision 2. The private `notes` field stays out of the response.
+
+```json
+{"items":[{"id":1,"revision":2,"published":true,"data":{"slug":"hello","title":"Hello"}}],"total":1}
+```
+
+## Connect an agent
+
+`tools/list` shows only tools available to your token and server configuration. For images, pass the `media_upload` ID to `media_render` (JPEG or WebP output). Use the rendered ID for `media_preview` and, as an admin, `media_publish`.
+
+In an MCP client running on the same machine, add an HTTP server at `http://127.0.0.1:8082/mcp`. Store only the value of `APP_EDITOR_TOKEN` from `.micro.env` in the client's secret store. Use it in the header `Authorization: Bearer <editor-token>`.
+
+Try this with the article you just published:
+
+> Find the article with slug `hello`. Change its title to “Hello from the team” and keep the URL. Save a draft and show me the ID and revision.
+
+The agent can inspect the fields with `collection_describe`, find the article with `content_list`, read it with `content_get` and save changes with `content_patch`. Check the draft below. Your public list should still say “Hello”.
+
+```sh
+curl -fsS -H "Authorization: Bearer $APP_EDITOR_TOKEN" http://127.0.0.1:8081/manage/articles/1
+```
+
+## Preview links
+
+To preview a draft without publishing it, set both variables in the quick-start shell. Compose passes them to Micro. Use a separate random key of at least 32 bytes and the full URL of your site's preview page (HTTPS, or HTTP on loopback only).
+
+```sh
+export APP_PREVIEW_SECRET="$(openssl rand -hex 32)"
+export APP_PREVIEW_URL=https://site/preview/
+docker compose up -d --wait
+```
+
+Send a POST with no body. Replace `1` in `If-Match` with the current draft revision and use your own preview URL above:
+
+```sh
+curl -fsS -X POST http://127.0.0.1:8081/manage/articles/1/preview \
+  -H "Authorization: Bearer $APP_EDITOR_TOKEN" \
+  -H 'If-Match: 1'
+```
+
+Or call `content_preview(collection, id, revision, locale?)` over MCP. Both return `url`, `token` and `expires_at`. Anyone with the link (`https://site/preview/#preview=TOKEN`) can read that revision for 30 minutes. Later edits do not change the preview. Deleting the record, rotating the signing key or changing which fields the schema exposes for that revision invalidates the link sooner.
+
+Serve the [example client](examples/preview/index.html) at `/preview/` on your site, keeping the trailing slash in `APP_PREVIEW_URL`, or implement these steps in your own page:
+
+1. Read `preview` from the URL fragment and immediately remove the fragment from the address bar.
+2. Send `GET /api/v1/preview/content` with `Authorization: Bearer TOKEN` to Micro's public listener through a same-origin proxy or your backend. Direct cross-origin browser requests require CORS.
+3. Render `data` with your site's template. Micro returns `collection`, `id`, `revision`, optional `locale` and `data` without private fields. Apply the API's `Cache-Control: no-store` and `X-Robots-Tag: noindex` headers to the preview page too.
+
+## Addresses and roles
+
+| Listener | Default URL | Access |
+| --- | --- | --- |
+| Public | `http://127.0.0.1:8080/api/v1/articles` | Anonymous reads of published content |
+| Management REST | `http://127.0.0.1:8081/manage` | Editor or admin bearer token |
+| MCP | `http://127.0.0.1:8082/mcp` | Same roles as management REST |
+
+Editors (`APP_EDITOR_TOKEN`) can inspect schemas and history, create and edit drafts, restore revisions, translate content and prepare media. Admins (`APP_TOKEN`) can also publish and unpublish content, delete records and publish media.
+
+Keep both private listeners off the public internet. If either is enabled, set `APP_TOKEN`. The editor token is optional. Tokens must be distinct and at least 32 bytes each. Set `APP_PUBLIC_ADDR`, `APP_MANAGE_ADDR` or `APP_MCP_ADDR` to change a bind address. Set the corresponding `APP_*_ENABLED` variable to `false` to disable a listener. Leave at least one enabled.
+
+Native listeners bind to loopback by default. In Docker they listen on the container network; only attach trusted containers to that network. The generated Compose file publishes all ports on host loopback. `PUBLIC_PORT=8002 docker compose up -d` changes the public host port. Use TLS or an encrypted tunnel for remote access.
+
+| Run only | Environment settings |
+| --- | --- |
+| Public API | `APP_MANAGE_ENABLED=false APP_MCP_ENABLED=false` |
+| MCP | `APP_PUBLIC_ENABLED=false APP_MANAGE_ENABLED=false` |
+| Management REST | `APP_PUBLIC_ENABLED=false APP_MCP_ENABLED=false` |
+
+For example, `APP_PUBLIC_ENABLED=false APP_MANAGE_ENABLED=false docker compose up -d` runs just MCP. Remove unused port mappings in long-lived deployments.
+
+## Run from source
+
+In the repository root, copy [`.env.example`](.env.example) to `.env`. Run `openssl rand -hex 32` twice. Paste one result into `APP_TOKEN` and the other into `APP_EDITOR_TOKEN` in `.env`. Keep this file private.
+
+```sh
+docker compose up -d --build --wait
+curl -fsS http://127.0.0.1:8080/api/v1/articles
+```
+
+This setup uses `examples/collections`. Skip `micro init` and use `.env` instead of `.micro.env` in the examples above.
+
+## Docker without Compose
+
+In the [initialized directory](#docker-compose), run this instead of `docker compose up`. It uses a separate volume for the database and media.
+
+```sh
+docker run --rm --env-file .micro.env \
+  -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
+  -v micro-data:/data -v "$PWD/collections:/config:ro" \
+  ghcr.io/qubeekio/micro:1.0.0
+```
+
+Use a dedicated volume per site. If you bind a host directory to `/data`, make it writable by UID 1000.
+
+## Databases
+
+SQLite is the default (`/data/micro.db` in Docker). For a server database, provision a dedicated database and a user with schema migration and read/write permissions. Set `APP_DB_DRIVER` and inject `APP_DB_DSN` as a secret. Changing drivers does not transfer existing data.
+
+| `APP_DB_DRIVER` | Tested with | Example `APP_DB_DSN` |
+| --- | --- | --- |
+| `sqlite` | Embedded SQLite | `/data/micro.db` |
+| `postgres` | PostgreSQL 17 | `postgres://user:password@db:5432/micro?sslmode=verify-full` |
+| `mysql` | MySQL 8.4 | `user:password@tcp(db:3306)/micro?charset=utf8mb4&tls=true` |
+| `mariadb` | MariaDB 10.11 | `user:password@tcp(db:3306)/micro?charset=utf8mb4&tls=true` |
+
+The network examples assume a trusted server certificate for `db`. MySQL and MariaDB share a driver. Micro creates InnoDB tables and enables `parseTime` automatically.
+
+## Native CLI
+
+For Debian 13, download the `linux-amd64` or `linux-arm64` archive and `SHA256SUMS` from the same [release](https://github.com/qubeekio/micro/releases). Use a new download directory. The binary needs libvips, not a Go compiler.
+
+```sh
+sudo apt-get install libvips42t64 ca-certificates
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf "micro-v1.0.0-linux-$(dpkg --print-architecture).tar.gz"
+sudo install -m 0755 micro /usr/local/bin/micro
+mkdir -m 700 my-site && cd my-site
+micro init
+micro validate
+micro serve
+```
+
+Run `micro serve` as the project owner. It reads tokens from `.micro.env` and uses `collections/` and `data/`. Explicit token environment variables take precedence. Setting `APP_SCHEMA_DIR` disables local project discovery; supply credentials through your service manager instead.
+
+```sh
+micro schema fields
+micro schema new pages --field title:string:required
+micro schema admin articles --dir collections --format ts
+```
+
+`validate` checks manifests without opening storage. `schema new` prints YAML to stdout. `schema admin` generates a private TypeScript or JSON blueprint for building an admin UI.
+
+For existing deployments, `APP_SCHEMA_DIR` still defaults to `examples/collections` outside initialized projects. Use `micro healthcheck` to probe all enabled listeners.
+
+### Changing a schema
+
+Stop old instances before deploying new manifests. An already running writer with an outdated field definition will get a conflict, but restarting it with old manifests can reactivate that schema. Back up your data before removing fields.
+
+Store large identifiers as strings. JSON writes and filters reject numbers outside ±9,007,199,254,740,991 or whose decimal value changes after a float64 round trip.
+
+## Translations
+
+To enable translations, add `i18n.yaml` to your manifest directory:
+
+```yaml
+i18n: {default: en, locales: [en, fr], fallback: false}
+```
+
+Set `localized: true` on each top-level field that needs a translation, such as `title`. Validate the manifests and restart the server. Create the English source records first. Use `?locale=fr` for French reads.
+
+The CLI connects to `APP_MANAGE_ADDR` and prefers `APP_EDITOR_TOKEN` over `APP_TOKEN`. In a shell with those settings, run:
+
+```sh
+micro i18n status --collection articles --locale fr
+micro i18n export --collection articles --locale fr > fr.json
+# Edit only items[].data. Keep source fields and revisions intact.
+micro i18n import --collection articles --locale fr < fr.json
+```
+
+Use `missing` or `outdated` in place of `status` to narrow the report. Import skips empty data and saves drafts only. An admin must publish them. Keep exports private.
+
+Import accepts only a configured non-default locale. It checks both the translation and source revisions at write time. If either changed, export again. In REST, pass `If-Match` for the translation and `If-Source-Match` for its original on PATCH. The corresponding MCP argument is `source_revision`; embedded callers can use `core.WithSourceRevision(ctx, rev)`. A partial edit keeps the old baseline unless the same patch addresses all changed localized fields.
+
+For a missing translation, `revision` is zero if it never existed or the last deletion revision otherwise. On creation, the CLI sends it as `If-Translation-Match` and the original revision as `If-Match`. Upgrade both CLI and server for stale-import protection. An absent optional source field and `null` are equivalent when comparing changes.
+
+With `fallback: true`, a public filter on a localized unique field such as `slug` prefers an exact language match over a fallback. Unfiltered lists still include both records.
+
+## Embed the core
+
+In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.0.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
+
+Import `github.com/qubeekio/micro/core`. Use `core.Load()` for environment settings and `core.Open(cfg, core.Extension{})` for storage without HTTP listeners. Check errors and defer `runtime.Close()` after a successful open.
+
+Give public handlers `runtime.Reader()` for published snapshots. Reserve `runtime.Write` for trusted code: authenticate the actor and supply the record ID and current revision for updates. Use `core.WithLocale(ctx, "fr")` to select a locale. For a custom server with listeners, use `core.Run` instead of `core.Open`.
+
+## Contributing and security
+
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)
+
+Report vulnerabilities [privately](SECURITY.md), not in a public issue.
+
+## License
+
+This checkout is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Built by [Qubeek.io](https://qubeek.io) · Copyright 2026 Qubeek.io.
