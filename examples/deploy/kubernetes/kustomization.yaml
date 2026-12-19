@@ -5,7 +5,7 @@ resources:
 images:
   - name: registry.example.com/private/micro
     newName: registry.example.com/private/micro
-    newTag: "1.0.0" # Substitute your own private build.
+    newTag: "1.1.0" # Substitute your own private build.
 configMapGenerator:
   - name: micro-collections
     files:

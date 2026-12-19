@@ -147,7 +147,7 @@ func (s *server) dispatch(ctx context.Context, method string, p core.Data) (core
 		if !supported(v) {
 			v = latest
 		}
-		return core.Data{"protocolVersion": v, "serverInfo": core.Data{"name": "micro", "version": "1.0.0"}, "capabilities": core.Data{"tools": core.Data{}}}, nil
+		return core.Data{"protocolVersion": v, "serverInfo": core.Data{"name": "micro", "version": "1.1.0"}, "capabilities": core.Data{"tools": core.Data{}}}, nil
 	case "ping":
 		return core.Data{}, nil
 	case "tools/list":

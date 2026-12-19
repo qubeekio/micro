@@ -1,6 +1,6 @@
 services:
   micro:
-    image: ${MICRO_IMAGE:-ghcr.io/qubeekio/micro:1.0.0}
+    image: ${MICRO_IMAGE:-ghcr.io/qubeekio/micro:1.1.0}
     restart: unless-stopped
     env_file: .micro.env
     environment:
