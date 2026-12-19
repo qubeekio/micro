@@ -246,6 +246,8 @@ record, err := runtime.Trusted().Revision(ctx, "posts", id, revision)
 
 History includes deletions. Pass nonzero `page.Next` as `Before` for the next page (default 20, maximum 100). A translation uses its historical source baseline, without fallback. Run `go test ./core -run TestReadCapabilities` for a complete example on temporary storage.
 
+Both readers support `GetMany(ctx, "posts", ids)` and `Resolve(ctx, refs)` (up to 4096 inputs, grouped by collection in chunks of 500). Missing or invisible IDs are omitted. `Lookup(ctx, "posts", "slug", "intro")` checks a unique string against the selected snapshot; public lookups reject private and conditional fields. For exports, use `Scan(ctx, "posts", core.ScanOptions{AfterID: cursor, Limit: 200})` in ascending ID order. Set `cursor = page.Next` until zero (default 100, maximum 500). Separate queries can see different commits. Run `go test ./core -run TestBatchReads`.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)
