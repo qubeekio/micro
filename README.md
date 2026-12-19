@@ -280,7 +280,7 @@ Read one hop at a time: `edges, err := v.Outgoing(ctx, refs, core.RelationQuery{
 
 ### Durable events (opt in)
 
-Upgrade and stop all old writers **before enabling** this feature. Back up the DB. `core.OpenWith(cfg, core.WithOutbox(core.OutboxConfig{}))` (or `RunWith`) enables it persistently. Do not downgrade or mix writer versions. Updated binaries refuse to reopen an enabled DB without the option. No background service starts automatically.
+Upgrade and stop all old writers **before enabling** this feature. Back up the DB. `core.OpenWith(cfg, core.WithOutbox(core.OutboxConfig{}))` (or `RunWith`) enables it persistently. Do not downgrade or mix writer versions. Updated binaries refuse to reopen an enabled DB without the option. The migration also pins existing collection manifests against replacement by 1.0 writers (a SQLite trigger or a foreign key on server databases). No background service starts automatically.
 
 ```go
 sub, err := runtime.Subscribe(ctx, "search")

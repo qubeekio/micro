@@ -10,6 +10,65 @@ import (
 	"github.com/qubeekio/micro/internal/core"
 )
 
+func TestOutboxDefaultsAndLegacyFence(t *testing.T) {
+	t.Parallel()
+	testOutboxDialect(t, "sqlite", ":memory:")
+}
+
+func testOutboxDialect(t *testing.T, driver, dsn string) {
+	t.Helper()
+	ctx := t.Context()
+	sc := schema()
+	sc["posts"].Fields["next"] = core.Field{Type: "relation:posts"}
+	s, err := OpenWith(driver, dsn, sc, Options{Outbox: &OutboxConfig{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.db.Where("collection=?", "posts").Delete(&contentManifest{}).Error; err == nil {
+		t.Fatal("legacy manifest replacement was allowed")
+	}
+	sub, err := s.Subscribe(ctx, "search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := write(t, s, "create", core.Record{}, 0, core.Data{"slug": "projection-target"})
+	a = write(t, s, "publish", a, 0, nil)
+	b := write(t, s, "create", core.Record{}, 0, core.Data{"slug": "projection-source", "next": a.ID})
+	b = write(t, s, "publish", b, 0, nil)
+	rows, err := s.GetMany(ctx, "posts", []int64{a.ID, b.ID}, true)
+	if err != nil || len(rows) != 2 || rows[b.ID].Data["next"] != float64(a.ID) {
+		t.Fatal(rows, err)
+	}
+	edges, err := s.Edges(ctx, []Ref{{"posts", a.ID}}, RelationQuery{}, true, true)
+	if err != nil || len(edges) != 1 || edges[0].Source.ID != b.ID {
+		t.Fatal(edges, err)
+	}
+	if err := s.View(ctx, func(v *Store) error {
+		got, err := v.Lookup(ctx, "posts", "slug", "projection-source", true)
+		if err != nil || got.ID != b.ID {
+			t.Fatal(got, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RebuildRelations(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := sub.ProcessNext(ctx, func(ctx context.Context, e Event) error {
+		if e.RecordID != a.ID || e.Action != "create" {
+			t.Fatal(e)
+		}
+		return ctx.Err()
+	}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if n, err := sub.Pending(ctx); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+}
+
 func TestDeliveryLease(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

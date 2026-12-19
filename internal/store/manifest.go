@@ -113,10 +113,16 @@ func syncKeys(tx *gorm.DB, s core.Schema, stamp string, outbox bool) error {
 				}
 			}
 		}
-		if err := tx.Where("collection=?", name).Delete(&contentManifest{}).Error; err != nil {
+		if active.Collection == "" {
+			if err := tx.Create(&next).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&active).UpdateColumns(map[string]any{"unique_fields": next.UniqueFields, "default_locale": next.DefaultLocale}).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&next).Error; err != nil {
+	}
+	if outbox && dialectOf(tx) != "sqlite" {
+		if err := tx.Exec(`INSERT INTO outbox_bindings (collection) SELECT m.collection FROM content_manifests m LEFT JOIN outbox_bindings b ON b.collection=m.collection WHERE b.collection IS NULL`).Error; err != nil {
 			return err
 		}
 	}

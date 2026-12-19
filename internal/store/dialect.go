@@ -57,7 +57,22 @@ func (d dialect) migrateOutbox(db *gorm.DB) error {
 	if d == "mysql" {
 		db = db.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin")
 	}
-	return db.AutoMigrate(&outboxClock{}, &outboxSubscriber{}, &outboxDelivery{})
+	if err := db.AutoMigrate(&outboxClock{}, &outboxSubscriber{}, &outboxDelivery{}); err != nil {
+		return err
+	}
+	// A 1.0 writer always deletes a mismatched manifest before replacing it.
+	// Pin enabled collections even when a legacy binary is restarted. SQLite
+	// connections may disable foreign keys, so enforce this with a trigger there.
+	switch d {
+	case "sqlite":
+		return db.Exec(`CREATE TRIGGER IF NOT EXISTS protect_outbox_manifests BEFORE DELETE ON content_manifests
+ WHEN EXISTS (SELECT 1 FROM content_manifests WHERE collection=':outbox')
+ BEGIN SELECT RAISE(ABORT,'outbox requires an upgraded writer'); END`).Error
+	case "mysql":
+		return db.Exec(`CREATE TABLE IF NOT EXISTS outbox_bindings (collection VARCHAR(191) PRIMARY KEY, FOREIGN KEY (collection) REFERENCES content_manifests(collection) ON DELETE RESTRICT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin`).Error
+	default:
+		return db.Exec(`CREATE TABLE IF NOT EXISTS outbox_bindings (collection TEXT PRIMARY KEY REFERENCES content_manifests(collection) ON DELETE RESTRICT)`).Error
+	}
 }
 
 func (d dialect) lockSchema(tx *gorm.DB) error {

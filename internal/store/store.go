@@ -65,6 +65,13 @@ func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
 
 // OpenWith binds lifecycle settings before the first write.
 func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
+	if opts.Outbox != nil {
+		cfg, err := opts.Outbox.normalized()
+		if err != nil {
+			return nil, err
+		}
+		opts.Outbox = cfg
+	}
 	dialect, err := connector(driver, dsn)
 	if err != nil {
 		return nil, err

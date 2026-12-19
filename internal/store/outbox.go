@@ -15,6 +15,19 @@ import (
 // a one-minute lease and a one-second retry delay.
 type OutboxConfig struct{ Lease, RetryDelay time.Duration }
 
+func (cfg OutboxConfig) normalized() (*OutboxConfig, error) {
+	if cfg.Lease == 0 {
+		cfg.Lease = time.Minute
+	}
+	if cfg.RetryDelay == 0 {
+		cfg.RetryDelay = time.Second
+	}
+	if cfg.Lease < time.Millisecond || cfg.RetryDelay < time.Millisecond {
+		return nil, core.ErrInvalid
+	}
+	return &cfg, nil
+}
+
 // Event contains no field values. ID is a database-local commit-ordered
 // generation, not a document revision. All subscribers receive the same ID.
 type Event struct {

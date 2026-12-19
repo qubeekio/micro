@@ -51,4 +51,5 @@ func TestPostgres(t *testing.T) {
 	lifecycle(t, s)
 	queries(t, s)
 	concurrent(t, s, openTest(t, "postgres", u.String()))
+	testOutboxDialect(t, "postgres", u.String())
 }

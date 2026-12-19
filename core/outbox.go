@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"time"
 
 	"github.com/qubeekio/micro/internal/store"
 )
@@ -18,13 +17,7 @@ type (
 func WithOutbox(config OutboxConfig) Option {
 	return func(s *settings) error {
 		cfg := config
-		if cfg.Lease == 0 {
-			cfg.Lease = time.Minute
-		}
-		if cfg.RetryDelay == 0 {
-			cfg.RetryDelay = time.Second
-		}
-		if s.storage.Outbox != nil || cfg.Lease < time.Millisecond || cfg.RetryDelay < time.Millisecond {
+		if s.storage.Outbox != nil {
 			return ErrInvalid
 		}
 		s.storage.Outbox = &cfg
