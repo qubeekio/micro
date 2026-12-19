@@ -44,14 +44,29 @@ func manifest(name string, c core.Collection, stamp string) (contentManifest, er
 
 // syncKeys excludes writers while replacing reservations. Older databases have
 // no manifest and follow the same rebuild path as a changed field list.
-func syncKeys(tx *gorm.DB, s core.Schema, stamp string) error {
+func syncKeys(tx *gorm.DB, s core.Schema, stamp string, outbox bool) error {
 	changed := false
 	if err := dialectOf(tx).lockSchema(tx); err != nil {
 		return err
 	}
+	var marker contentManifest
+	if err := dialectOf(tx).manifestLock(tx, true).Where("collection=?", ":outbox").Limit(1).Find(&marker).Error; err != nil {
+		return err
+	}
+	if marker.Collection != "" && !outbox {
+		return fmt.Errorf("%w: database requires outbox", core.ErrInvalid)
+	}
+	if marker.Collection == "" && outbox {
+		if err := tx.Create(&contentManifest{Collection: ":outbox", UniqueFields: "v1"}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&outboxClock{ID: 1}).Error; err != nil {
+			return err
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(s)) {
 		c := s[name]
-		next, err := manifest(name, c, stamp)
+		next, err := manifest(name, c, writerStamp(stamp, outbox))
 		if err != nil {
 			return err
 		}

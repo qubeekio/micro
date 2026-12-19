@@ -91,7 +91,13 @@ func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
 			return nil, errors.New("store: cannot initialize relations")
 		}
 	}
-	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s, stamp) }); err != nil {
+	if opts.Outbox != nil {
+		if err := dialectOf(db).migrateOutbox(db); err != nil {
+			pool.Close()
+			return nil, errors.New("store: cannot initialize outbox")
+		}
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s, stamp, opts.Outbox != nil) }); err != nil {
 		pool.Close()
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil, errors.Join(core.ErrConflict, errors.New("store: conflicting unique values in existing records"))

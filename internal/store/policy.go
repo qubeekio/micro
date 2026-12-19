@@ -25,7 +25,10 @@ type Change struct {
 type Policy func(context.Context, *Store, Change) error
 
 // Options is fixed before the store is exposed to any callers.
-type Options struct{ Policy Policy }
+type Options struct {
+	Policy Policy
+	Outbox *OutboxConfig
+}
 
 // lockOriginal serializes changes to every locale. In SQLite this must precede
 // the first snapshot read to avoid upgrading a deferred read transaction.

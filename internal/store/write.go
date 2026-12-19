@@ -65,17 +65,19 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checked := dialectOf(tx).lockManifestFirst()
 		if checked {
-			if err := checkManifest(tx, name, c, s.relationStamp); err != nil {
+			if err := checkManifest(tx, name, c, writerStamp(s.relationStamp, s.options.Outbox != nil)); err != nil {
 				return err
 			}
 		}
 		var before State
-		if locale != "" || (s.options.Policy != nil && action != "create") {
+		observe := s.options.Policy != nil || s.options.Outbox != nil
+		var events []Event
+		if locale != "" || (observe && action != "create") {
 			if err := lockOriginal(tx, name, id); err != nil {
 				return err
 			}
 		}
-		if s.options.Policy != nil && action != "create" {
+		if observe && action != "create" {
 			state, err := policyState(tx, c, name, id, locale)
 			if err != nil {
 				return err
@@ -90,7 +92,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			return err
 		}
 		if !checked {
-			if err := checkManifest(tx, name, c, s.relationStamp); err != nil {
+			if err := checkManifest(tx, name, c, writerStamp(s.relationStamp, s.options.Outbox != nil)); err != nil {
 				return err
 			}
 		}
@@ -108,7 +110,11 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			return err
 		}
 		if action == "delete" && locale == "" && c.I18n != nil {
-			if err := deleteTranslations(tx, c, name, v); err != nil {
+			var cascades *[]Event
+			if s.options.Outbox != nil {
+				cascades = &events
+			}
+			if err := deleteTranslations(tx, c, name, v, cascades); err != nil {
 				return err
 			}
 		}
@@ -120,7 +126,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 				return err
 			}
 		}
-		if s.options.Policy == nil {
+		if !observe {
 			return nil
 		}
 		logicalID := v.RecordID
@@ -136,7 +142,18 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			languageCode = c.I18n.Default
 		}
 		change := Change{Collection: name, ID: logicalID, Locale: languageCode, Actor: actor, Action: action, Revision: v.Revision, Target: target, Before: before, After: after}
-		return s.options.Policy(ctx, &Store{db: tx, schema: s.schema, relationStamp: s.relationStamp}, change)
+		if s.options.Outbox != nil {
+			events = append(events, eventFor(change, v.CreatedAt))
+		}
+		if s.options.Policy != nil {
+			if err := s.options.Policy(ctx, &Store{db: tx, schema: s.schema, relationStamp: s.relationStamp}, change); err != nil {
+				return err
+			}
+		}
+		if len(events) > 0 {
+			return enqueue(tx, events)
+		}
+		return nil
 	}, dialectOf(s.db).writeOptions())
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return core.Record{}, core.ErrConflict

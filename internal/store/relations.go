@@ -203,7 +203,7 @@ func (s *Store) RebuildRelations(ctx context.Context) error {
 			if err := dialectOf(tx).manifestLock(tx, true).Where("collection=?", name).Take(&active).Error; err != nil {
 				return err
 			}
-			expected, err := manifest(name, s.schema[name], s.relationStamp)
+			expected, err := manifest(name, s.schema[name], writerStamp(s.relationStamp, s.options.Outbox != nil))
 			if err != nil {
 				return err
 			}

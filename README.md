@@ -278,6 +278,18 @@ Declare `authors` in another manifest. Store logical IDs, e.g. `{"author":1,"rel
 
 Read one hop at a time: `edges, err := v.Outgoing(ctx, refs, core.RelationQuery{Fields: []string{"related"}})` or `v.Incoming(ctx, refs, core.RelationQuery{FromCollection: "posts"})`. Resolve the resulting `edge.Target` or `edge.Source` references with `v.Resolve` in the same view. Up to 500 input references; page with `Offset` and `Limit` (default 100, maximum 500). Order: source collection, ID, field, visible position. Public reads, including previews, omit unavailable single targets and compact lists. Use a visited set and a budget for cycles. See `go test ./core -run TestRelationVisibility`.
 
+### Durable events (opt in)
+
+Upgrade and stop all old writers **before enabling** this feature. Back up the DB. `core.OpenWith(cfg, core.WithOutbox(core.OutboxConfig{}))` (or `RunWith`) enables it persistently. Do not downgrade or mix writer versions. Updated binaries refuse to reopen an enabled DB without the option. No background service starts automatically.
+
+```go
+sub, err := runtime.Subscribe(ctx, "search")
+if err != nil { return err }
+return sub.Consume(ctx, apply) // apply(context.Context, core.Event) error
+```
+
+Register each stable name **before** the initial scan: a new queue receives future commits, not past history. Registrations and commits share a short database lock. Each change writes one delivery per registered name, in the same transaction. Event IDs are ordered within this database; events contain trusted metadata, not content. Consumers are independent. Delivery is at least once: deduplicate by ID and honor the handler deadline (default lease one minute). A successful handler removes that delivery. A failed head stays queued; `Consume` returns the error, so restart it with backoff. `Retry` clears the delay (default one second), not an active lease. Use `Pending` to monitor backlog and `ProcessNext` for one attempt. Don't create per-request names: abandoned queues keep accumulating events. Run `go test ./core -run Outbox`.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)
