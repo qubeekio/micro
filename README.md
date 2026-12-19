@@ -248,6 +248,8 @@ History includes deletions. Pass nonzero `page.Next` as `Before` for the next pa
 
 Both readers support `GetMany(ctx, "posts", ids)` and `Resolve(ctx, refs)` (up to 4096 inputs, grouped by collection in chunks of 500). Missing or invisible IDs are omitted. `Lookup(ctx, "posts", "slug", "intro")` checks a unique string against the selected snapshot; public lookups reject private and conditional fields. For exports, use `Scan(ctx, "posts", core.ScanOptions{AfterID: cursor, Limit: 200})` in ascending ID order. Set `cursor = page.Next` until zero (default 100, maximum 500). Separate queries can see different commits. Run `go test ./core -run TestBatchReads`.
 
+For a single snapshot across collections, use `runtime.Public().View(ctx, func(v *core.PublicView) error { /* read through v */ return nil })` or the trusted equivalent. Use only the supplied reader in the callback; do not retain it, nest views or call external services. SQLite uses one connection per runtime. Set a deadline and keep the callback short. See `go test ./core -run TestReadView` for a concurrent example.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)
