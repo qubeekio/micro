@@ -147,7 +147,7 @@ func (idx *index) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err := idx.reader.GetMany(core.WithLocale(r.Context(), locale), "articles", ids)
 	if err != nil {
-		http.Error(w, "unavailable", 503)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	hits := []core.Record{}
