@@ -125,6 +125,26 @@ func (s *Store) Subscribe(ctx context.Context, name string) (*Subscription, erro
 	return &Subscription{db: s.db, name: name, config: *s.options.Outbox}, nil
 }
 
+// Checkpoint returns the last committed event generation. Capture it after
+// scanning into a fresh index, then wait for CaughtUp before switching indexes.
+func (sub *Subscription) Checkpoint(ctx context.Context) (int64, error) {
+	var clock outboxClock
+	err := sub.db.WithContext(ctx).Where("id=1").Take(&clock).Error
+	return clock.Generation, err
+}
+
+// CaughtUp reports whether every delivery through the supplied checkpoint has
+// been acknowledged. A lease is not an acknowledgement. Newer writes don't
+// prevent a rebuild from finishing under sustained traffic.
+func (sub *Subscription) CaughtUp(ctx context.Context, through int64) (bool, error) {
+	if through < 0 {
+		return false, core.ErrInvalid
+	}
+	var n int64
+	err := sub.db.WithContext(ctx).Model(&outboxDelivery{}).Where("subscriber=? AND generation<=?", sub.name, through).Count(&n).Error
+	return err == nil && n == 0, err
+}
+
 // Pending counts outstanding events, including leased and delayed deliveries.
 func (sub *Subscription) Pending(ctx context.Context) (int64, error) {
 	var n int64

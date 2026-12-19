@@ -290,6 +290,12 @@ return sub.Consume(ctx, apply) // apply(context.Context, core.Event) error
 
 Register each stable name **before** the initial scan: a new queue receives future commits, not past history. Registrations and commits share a short database lock. Each change writes one delivery per registered name, in the same transaction. Event IDs are ordered within this database; events contain trusted metadata, not content. Consumers are independent. Delivery is at least once: deduplicate by ID and honor the handler deadline (default lease one minute). A successful handler removes that delivery. A failed head stays queued; `Consume` returns the error, so restart it with backoff. `Retry` clears the delay (default one second), not an active lease. Use `Pending` to monitor backlog and `ProcessNext` for one attempt. Don't create per-request names: abandoned queues keep accumulating events. Run `go test ./core -run Outbox`.
 
+### Rebuild a search projection
+
+Run `go run ./examples/embedded` from this checkout for a standalone HTTP search handler with in-memory SQLite and no external services. [The example](examples/embedded/main.go) subscribes before scanning, builds an empty replacement index, takes `sub.Checkpoint(ctx)`, and processes the queue until `sub.CaughtUp(ctx, through)` confirms delivery through that generation. During a rebuild, stop other consumers of that name. Switch only after success, then continue `Consume` on the replacement. Restart from an empty index if the build fails.
+
+Re-read public data for every requested locale, not just the changed translation. Use the event ID as an ordered version for upserts **and deletions**, not `Record.Revision`. Real adapters need atomic version checks or equivalent serialization. The demo indexes only public scalar text, resolves IDs again before responding and rebuilds on every schema reload. On visibility changes, withdraw old results before switching schemas. `go test ./examples/embedded` exercises replay, translation fallback, unpublish, restore and field visibility.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)
