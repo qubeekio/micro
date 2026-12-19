@@ -209,6 +209,20 @@ micro i18n import --collection articles --locale ru < ru.json
 
 Прочитайте настройки через `core.Load()`, откройте хранилище через `core.Open(cfg, core.Extension{})`. Проверьте ошибки и запланируйте `defer runtime.Close()`. Для сайта используйте `runtime.Reader()`, для записи — `runtime.Write` только после проверки прав. Язык задаёт `core.WithLocale(ctx, "ru")`. Чтобы запустить и HTTP-интерфейсы, используйте `core.Run`.
 
+### Чтение из приложения (ветка разработки, не v1.0.0)
+
+Публичным обработчикам передавайте `runtime.Public()`. Доступ к `runtime.Trusted()` и `runtime.Schema()` проверяйте в приложении: первый открывает черновики и приватную историю, второй возвращает независимую копию полной схемы. Прежний `runtime.Reader()` поддерживается.
+
+```go
+page, err := runtime.Trusted().History(ctx, "posts", id, core.HistoryOptions{Limit: 10})
+if err != nil { return err }
+if len(page.Items) == 0 { return core.ErrNotFound }
+revision := page.Items[0].Record.Revision
+record, err := runtime.Trusted().Revision(ctx, "posts", id, revision)
+```
+
+История включает удаления. Ненулевой `page.Next` передавайте в `Before` следующей страницы (по умолчанию 20 записей, максимум 100). Перевод использует историческую базовую ревизию оригинала без подстановки другого языка. Полный пример на временной БД: `go test ./core -run TestReadCapabilities`.
+
 ## Участие в проекте
 
 [Как предложить правку](CONTRIBUTING.md) · [Правила общения](CODE_OF_CONDUCT.md) · [История изменений](CHANGELOG.md) · [Сообщить об уязвимости приватно](SECURITY.md)

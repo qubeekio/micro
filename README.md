@@ -232,6 +232,20 @@ Import `github.com/qubeekio/micro/core`. Use `core.Load()` for environment setti
 
 Give public handlers `runtime.Reader()` for published snapshots. Reserve `runtime.Write` for trusted code: authenticate the actor and supply the record ID and current revision for updates. Use `core.WithLocale(ctx, "fr")` to select a locale. For a custom server with listeners, use `core.Run` instead of `core.Open`.
 
+### Embedded reads (development branch, not v1.0.0)
+
+Pass `runtime.Public()` to public handlers. Keep `runtime.Trusted()` and `runtime.Schema()` behind your own authorization: the first reads working copies and private audit data, the second returns a detached copy of the complete schema. `runtime.Reader()` remains supported.
+
+```go
+page, err := runtime.Trusted().History(ctx, "posts", id, core.HistoryOptions{Limit: 10})
+if err != nil { return err }
+if len(page.Items) == 0 { return core.ErrNotFound }
+revision := page.Items[0].Record.Revision
+record, err := runtime.Trusted().Revision(ctx, "posts", id, revision)
+```
+
+History includes deletions. Pass nonzero `page.Next` as `Before` for the next page (default 20, maximum 100). A translation uses its historical source baseline, without fallback. Run `go test ./core -run TestReadCapabilities` for a complete example on temporary storage.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)

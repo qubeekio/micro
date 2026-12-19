@@ -56,5 +56,38 @@ func (r *Runtime) Write(ctx context.Context, m Mutation) (core.Record, error) {
 	return r.writer.Write(ctx, m.Actor, m.Action, m.Collection, m.ID, m.Revision, m.Target, m.Data)
 }
 
+// Storage is internal to the SDK; public readers never expose this handle.
+func (r *Runtime) Storage() *store.Store { return r.writer.Store }
+
+// Schema returns a detached copy, including nested repeater fields.
+func (r *Runtime) Schema() core.Schema {
+	out := make(core.Schema, len(r.schema))
+	for name, c := range r.schema {
+		c.Fields = copyFields(c.Fields)
+		c.Filters = append([]string(nil), c.Filters...)
+		c.Search = append([]string(nil), c.Search...)
+		c.Sort = append([]string(nil), c.Sort...)
+		if c.I18n != nil {
+			i := *c.I18n
+			i.Locales = append([]string(nil), i.Locales...)
+			c.I18n = &i
+		}
+		out[name] = c
+	}
+	return out
+}
+
+func copyFields(fields map[string]core.Field) map[string]core.Field {
+	if fields == nil {
+		return nil
+	}
+	out := make(map[string]core.Field, len(fields))
+	for name, f := range fields {
+		f.Fields = copyFields(f.Fields)
+		out[name] = f
+	}
+	return out
+}
+
 // Close releases the shared connection pool.
 func (r *Runtime) Close() error { return r.writer.Close() }
