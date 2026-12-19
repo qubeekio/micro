@@ -65,7 +65,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checked := dialectOf(tx).lockManifestFirst()
 		if checked {
-			if err := checkManifest(tx, name, c); err != nil {
+			if err := checkManifest(tx, name, c, s.relationStamp); err != nil {
 				return err
 			}
 		}
@@ -90,7 +90,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			return err
 		}
 		if !checked {
-			if err := checkManifest(tx, name, c); err != nil {
+			if err := checkManifest(tx, name, c, s.relationStamp); err != nil {
 				return err
 			}
 		}
@@ -114,6 +114,11 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 		}
 		if err := reserve(tx, c, name, v); err != nil {
 			return err
+		}
+		if s.relationStamp != "" {
+			if err := maintainRelations(tx, s.schema, c, v); err != nil {
+				return err
+			}
 		}
 		if s.options.Policy == nil {
 			return nil
@@ -142,12 +147,12 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 	return v.record(c, false), nil
 }
 
-func checkManifest(tx *gorm.DB, name string, c core.Collection) error {
+func checkManifest(tx *gorm.DB, name string, c core.Collection, stamp string) error {
 	var active contentManifest
 	if err := dialectOf(tx).manifestLock(tx, false).Where("collection=?", name).Take(&active).Error; err != nil {
 		return err
 	}
-	expected, err := manifest(name, c)
+	expected, err := manifest(name, c, stamp)
 	if err != nil {
 		return err
 	}

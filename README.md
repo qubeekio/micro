@@ -265,6 +265,17 @@ func check(ctx context.Context, v *core.WriteView, c core.Change) error {
 
 An error rolls back the entire write, including derived translation deletions. Use `v` for reads only during the callback; don't call the runtime or external services. Reads of unrelated documents do not lock them against concurrent updates. Run `go test ./core ./internal/api -run Policy`.
 
+### Document references (development branch)
+
+```yaml
+name: posts
+fields:
+  author: {type: relation, collection: authors, required: true}
+  related: {type: relation, collection: posts, multiple: true, max: 10}
+```
+
+Declare `authors` in another manifest. Store logical IDs, e.g. `{"author":1,"related":[3,7]}`. Ordered lists accept up to 100 distinct IDs. Top-level references support `localized`, `private` and `publicWhen`; query them separately, not through search, filters or sorting. `field.Relation()` returns the target name and multiplicity without changing the 1.x Field layout. Drafts may link to drafts. Publishing requires visible targets for required public links. Remove references from both working and published versions before deleting a target. Restore rechecks references. For imports, map source IDs to local IDs before writing links. The index is derived from active revisions; `runtime.RebuildRelations(ctx)` rebuilds it under write locks. Upgrade all writers before enabling relations. Run `go test ./core -run TestRelationIntegrity`.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)

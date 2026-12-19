@@ -17,7 +17,7 @@ type contentManifest struct {
 	DefaultLocale string
 }
 
-func manifest(name string, c core.Collection) (contentManifest, error) {
+func manifest(name string, c core.Collection, stamp string) (contentManifest, error) {
 	// Patching filters the previous snapshot recursively, so even a new
 	// non-unique field must invalidate writers using the old schema.
 	// JSON sorts field names at every level; locale order is immaterial.
@@ -38,19 +38,20 @@ func manifest(name string, c core.Collection) (contentManifest, error) {
 	}
 	// Reuse the column checked by legacy writers. They cannot produce this
 	// prefix, so an already-running old binary also fails closed on write.
-	m.UniqueFields = fmt.Sprintf(":schema:v2:%x", sha256.Sum256(data))
+	m.UniqueFields = fmt.Sprintf(":schema:v2:%x", sha256.Sum256(append(data, stamp...)))
 	return m, nil
 }
 
 // syncKeys excludes writers while replacing reservations. Older databases have
 // no manifest and follow the same rebuild path as a changed field list.
-func syncKeys(tx *gorm.DB, s core.Schema) error {
+func syncKeys(tx *gorm.DB, s core.Schema, stamp string) error {
+	changed := false
 	if err := dialectOf(tx).lockSchema(tx); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(s)) {
 		c := s[name]
-		next, err := manifest(name, c)
+		next, err := manifest(name, c, stamp)
 		if err != nil {
 			return err
 		}
@@ -62,6 +63,7 @@ func syncKeys(tx *gorm.DB, s core.Schema) error {
 		if active == next {
 			continue
 		}
+		changed = true
 		if active.DefaultLocale != "" && active.DefaultLocale != next.DefaultLocale {
 			var count int64
 			if err := tx.Model(&contentHead{}).Where("collection=?", name).Count(&count).Error; err != nil {
@@ -102,6 +104,9 @@ func syncKeys(tx *gorm.DB, s core.Schema) error {
 		if err := tx.Create(&next).Error; err != nil {
 			return err
 		}
+	}
+	if changed && stamp != "" {
+		return rebuildRelations(tx, s)
 	}
 	return nil
 }

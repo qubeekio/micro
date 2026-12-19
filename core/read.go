@@ -25,6 +25,11 @@ func (r *Runtime) Public() *PublicReader { return &PublicReader{r.runtime.Storag
 // Trusted grants privileged reads to the embedding application.
 func (r *Runtime) Trusted() *TrustedReader { return &TrustedReader{r.runtime.Storage()} }
 
+// RebuildRelations replaces the relation index from active revisions under a write lock.
+func (r *Runtime) RebuildRelations(ctx context.Context) error {
+	return r.runtime.Storage().RebuildRelations(ctx)
+}
+
 // Schema returns a detached copy of the complete schema, including private fields.
 func (r *Runtime) Schema() Schema { return r.runtime.Schema() }
 

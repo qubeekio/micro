@@ -46,6 +46,13 @@ func (d dialect) migrate(db *gorm.DB) error {
 	return db.AutoMigrate(&contentHead{}, &contentRevision{}, &contentKey{}, &contentManifest{})
 }
 
+func (d dialect) migrateRelations(db *gorm.DB) error {
+	if d == "mysql" {
+		db = db.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin")
+	}
+	return db.AutoMigrate(&contentRelation{})
+}
+
 func (d dialect) lockSchema(tx *gorm.DB) error {
 	switch d {
 	case "postgres":

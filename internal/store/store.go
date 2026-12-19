@@ -14,10 +14,11 @@ import (
 
 // Store owns the connection pool and uses a read-only schema.
 type Store struct {
-	db      *gorm.DB
-	pool    *sql.DB
-	schema  core.Schema
-	options Options
+	db            *gorm.DB
+	pool          *sql.DB
+	schema        core.Schema
+	options       Options
+	relationStamp string
 }
 
 type contentHead struct {
@@ -83,7 +84,14 @@ func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
 		pool.Close()
 		return nil, errors.New("store: cannot initialize database")
 	}
-	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s) }); err != nil {
+	stamp := relationStamp(s)
+	if stamp != "" {
+		if err := dialectOf(db).migrateRelations(db); err != nil {
+			pool.Close()
+			return nil, errors.New("store: cannot initialize relations")
+		}
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s, stamp) }); err != nil {
 		pool.Close()
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil, errors.Join(core.ErrConflict, errors.New("store: conflicting unique values in existing records"))
@@ -93,7 +101,7 @@ func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
 		}
 		return nil, errors.New("store: cannot synchronize unique fields")
 	}
-	return &Store{db: db, pool: pool, schema: s, options: opts}, nil
+	return &Store{db: db, pool: pool, schema: s, options: opts, relationStamp: stamp}, nil
 }
 
 // Close releases the database connections.
@@ -127,7 +135,8 @@ func (v contentRevision) record(c core.Collection, public bool) core.Record {
 func filterSnapshot(data core.Data, fields map[string]core.Field, public bool) {
 	for key, value := range data {
 		f, ok := fields[key]
-		if !ok || public && (f.Private || f.PublicWhen != "" && data[f.PublicWhen] != true) {
+		target, _ := f.Relation()
+		if !ok || public && (target != "" || f.Private || f.PublicWhen != "" && data[f.PublicWhen] != true) {
 			delete(data, key)
 			continue
 		}
