@@ -69,6 +69,11 @@ func checkTargets(tx *gorm.DB, schema core.Schema, c core.Collection, v contentR
 		if target == "" {
 			continue
 		}
+		// A translation may go live before its original. In that case no
+		// shared fields are visible, even required ones (never borrow a draft).
+		if v.Locale != "" && v.Action == "publish" && !f.Localized && data[key] == nil {
+			continue
+		}
 		ids, err := f.RelationIDs(data[key])
 		if err != nil {
 			return err

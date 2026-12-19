@@ -23,6 +23,13 @@ func TestRelationVisibility(t *testing.T) {
 	a := author(t, r, "author", true)
 	b := author(t, r, "reviewer", true)
 	create := func() core.Record { return mutate(t, ctx, r, "create", core.Record{}, core.Data{"author": a.ID}) }
+	first := create()
+	frCtx := core.WithLocale(ctx, "fr")
+	early := mutate(t, frCtx, r, "translate", first, core.Data{})
+	mutate(t, frCtx, r, "publish", early, nil)
+	if rec, err := r.Public().Get(frCtx, "posts", first.ID); err != nil || rec.Data["author"] != nil {
+		t.Fatal("translation borrowed a draft relation", rec, err)
+	}
 	hidden := create()
 	child := mutate(t, ctx, r, "publish", create(), nil)
 	root := mutate(t, ctx, r, "create", core.Record{}, core.Data{"author": a.ID, "reviewer": b.ID, "related": []int64{hidden.ID, child.ID}})
