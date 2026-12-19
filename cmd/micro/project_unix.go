@@ -28,7 +28,7 @@ func composeFor(build string) string {
 	if ok, _ := regexp.MatchString(`^v1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`, build); ok {
 		image = "ghcr.io/qubeekio/micro:" + strings.TrimPrefix(build, "v")
 	}
-	return strings.Replace(starterCompose, "ghcr.io/qubeekio/micro:1.0.0", image, 1)
+	return strings.Replace(starterCompose, "ghcr.io/qubeekio/micro:1.1.0", image, 1)
 }
 
 // Keep the binary independent of checkout files, including in the release image.

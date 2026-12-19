@@ -15,7 +15,7 @@ import (
 )
 
 // List processes a single ordered snapshot so totals cannot drift during pagination.
-func (s *Store) List(ctx context.Context, name string, q core.Query, public bool) (core.Page, error) {
+func (s *Store) list(ctx context.Context, name string, q core.Query, public bool) (core.Page, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Page{}, core.ErrNotFound
@@ -67,7 +67,7 @@ func (s *Store) List(ctx context.Context, name string, q core.Query, public bool
 	if len(q.Filter) == 0 && q.Q == "" {
 		// Use one snapshot even when the offset is past the last row, where a
 		// window count would return no total. Count without sorting or JSON reads.
-		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := s.readTransaction(ctx, func(tx *gorm.DB) error {
 			base := snapshots(tx, name, c, locale, public).Session(&gorm.Session{})
 			var total int64
 			if err := base.Count(&total).Error; err != nil {
@@ -85,7 +85,7 @@ func (s *Store) List(ctx context.Context, name string, q core.Query, public bool
 				page.Items = append(page.Items, v.record(c, public))
 			}
 			return nil
-		}, dialectOf(s.db).pageOptions())
+		})
 		if err != nil {
 			return core.Page{}, err
 		}

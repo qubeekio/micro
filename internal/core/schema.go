@@ -40,8 +40,12 @@ func Load(dir string) (Schema, error) {
 		if name == "i18n.yaml" || filepath.Ext(name) != ".yaml" {
 			continue
 		}
-		c := Collection{I18n: locales}
-		if err := decodeManifest(filepath.Join(dir, name), &c); err != nil {
+		var manifest collectionManifest
+		if err := decodeManifest(filepath.Join(dir, name), &manifest); err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		c, err := manifest.collection(locales)
+		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 		if _, ok := out[c.Name]; ok {
@@ -54,6 +58,15 @@ func Load(dir string) (Schema, error) {
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("schema: no .yaml collections in %s", dir)
+	}
+	for name, c := range out {
+		for key, f := range c.Fields {
+			if target, _ := f.Relation(); target != "" {
+				if _, ok := out[target]; !ok {
+					return nil, fmt.Errorf("%s.%s: unknown target %s", name, key, target)
+				}
+			}
+		}
 	}
 	return out, nil
 }
@@ -140,7 +153,7 @@ func (c Collection) check() error {
 	for _, keys := range [][]string{c.Search, c.Filters, c.Sort} {
 		for _, key := range keys {
 			f, ok := c.Fields[key]
-			if !ok || f.Private || f.Type == "repeater" {
+			if target, _ := f.Relation(); !ok || f.Private || f.Type == "repeater" || target != "" {
 				return fmt.Errorf("unsafe query field %q", key)
 			}
 		}
@@ -183,7 +196,17 @@ func checkFields(fields map[string]Field, depth int) error {
 				fields[name] = f
 			}
 		default:
-			return fmt.Errorf("unknown type %q", f.Type)
+			target, many := f.Relation()
+			if target == "" {
+				return fmt.Errorf("unknown type %q", f.Type)
+			}
+			if depth > 0 || f.Fields != nil || f.Max > maxLinks || !many && f.Max != 0 {
+				return fmt.Errorf("invalid relation %s", name)
+			}
+			if many && f.Max == 0 {
+				f.Max = maxLinks
+				fields[name] = f
+			}
 		}
 	}
 	return nil
@@ -215,6 +238,12 @@ func validateFields(fields map[string]Field, data Data, depth int) error {
 		if f.Type == "repeater" {
 			if err := f.validateRows(v, depth); err != nil {
 				return fmt.Errorf("field %s: %w", k, err)
+			}
+			continue
+		}
+		if target, _ := f.Relation(); target != "" {
+			if _, err := f.RelationIDs(v); err != nil {
+				return fmt.Errorf("%w: field %s", err, k)
 			}
 			continue
 		}

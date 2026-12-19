@@ -94,9 +94,6 @@ func snapshots(db *gorm.DB, name string, c core.Collection, locale string, publi
 // also acquires SQLite's write lock before reading either head.
 func (v *contentRevision) translation(ctx context.Context, tx *gorm.DB, name string, c core.Collection, expected int64) error {
 	id := v.RecordID
-	if err := tx.Exec("UPDATE content_heads SET head=head WHERE collection=? AND id=? AND original_id IS NULL", name, id).Error; err != nil {
-		return err
-	}
 	original, err := readOne(visible(tx, name, false).Where("h.id=? AND h.original_id IS NULL", id))
 	if err != nil {
 		return err
@@ -166,18 +163,27 @@ func (v *contentRevision) translation(ctx context.Context, tx *gorm.DB, name str
 
 // The original is locked throughout. Include disabled locales too so changing
 // the schema back cannot bring an orphaned publication back to life.
-func deleteTranslations(tx *gorm.DB, c core.Collection, name string, original contentRevision) error {
+func deleteTranslations(tx *gorm.DB, c core.Collection, name string, original contentRevision, events *[]Event) error {
 	var heads []contentRevision
 	if err := visible(tx, name, false).Where("h.original_id=?", original.RecordID).Find(&heads).Error; err != nil {
 		return err
 	}
 	for _, head := range heads {
+		var prior contentHead
+		if events != nil {
+			if err := tx.Where("id=?", head.RecordID).Take(&prior).Error; err != nil {
+				return err
+			}
+		}
 		v := contentRevision{RecordID: head.RecordID, LogicalID: original.RecordID, Locale: head.Locale, Revision: head.Revision + 1, Actor: original.Actor, Action: "delete"}
 		if err := v.advance(tx, name, c); err != nil {
 			return err
 		}
 		if err := tx.Create(&v).Error; err != nil {
 			return err
+		}
+		if events != nil {
+			*events = append(*events, Event{Collection: name, RecordID: original.RecordID, Locale: v.Locale, Action: "delete", Revision: v.Revision, PreviousHead: prior.Head, PreviousLive: prior.Live, CreatedAt: v.CreatedAt.UTC()})
 		}
 		if err := reserve(tx, c, name, v); err != nil {
 			return err

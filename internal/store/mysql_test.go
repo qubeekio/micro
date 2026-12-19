@@ -48,4 +48,5 @@ func mysqlSuite(t *testing.T, name, env string) {
 	lifecycle(t, s)
 	queries(t, s)
 	concurrent(t, s, openTest(t, name, dsn))
+	testOutboxDialect(t, name, dsn)
 }

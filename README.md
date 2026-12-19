@@ -2,7 +2,7 @@
 
 ![Micro · The CMS for AI agents](.github/assets/micro.jpg)
 
-[![v1.0.0](.github/assets/release.svg)](https://github.com/qubeekio/micro/releases/tag/v1.0.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
+[![v1.1.0](.github/assets/release.svg)](https://github.com/qubeekio/micro/releases/tag/v1.1.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
 
 [![SQLite](.github/assets/sqlite.svg)](#databases) [![PostgreSQL](.github/assets/postgresql.svg)](#databases) [![MySQL](.github/assets/mysql.svg)](#databases) [![MariaDB](.github/assets/mariadb.svg)](#databases)
 
@@ -24,7 +24,7 @@ Run these commands in the same terminal. `init` creates a project once. After th
 
 ```sh
 mkdir -m 700 my-site && cd my-site
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.0.0 init
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.1.0 init
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/api/v1/articles
 ```
@@ -146,7 +146,7 @@ In the [initialized directory](#docker-compose), run this instead of `docker com
 docker run --rm --env-file .micro.env \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
   -v micro-data:/data -v "$PWD/collections:/config:ro" \
-  ghcr.io/qubeekio/micro:1.0.0
+  ghcr.io/qubeekio/micro:1.1.0
 ```
 
 Use a dedicated volume per site. If you bind a host directory to `/data`, make it writable by UID 1000.
@@ -171,7 +171,7 @@ For Debian 13, download the `linux-amd64` or `linux-arm64` archive and `SHA256SU
 ```sh
 sudo apt-get install libvips42t64 ca-certificates
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf "micro-v1.0.0-linux-$(dpkg --print-architecture).tar.gz"
+tar -xzf "micro-v1.1.0-linux-$(dpkg --print-architecture).tar.gz"
 sudo install -m 0755 micro /usr/local/bin/micro
 mkdir -m 700 my-site && cd my-site
 micro init
@@ -226,11 +226,75 @@ With `fallback: true`, a public filter on a localized unique field such as `slug
 
 ## Embed the core
 
-In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.0.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
+In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.1.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
 
 Import `github.com/qubeekio/micro/core`. Use `core.Load()` for environment settings and `core.Open(cfg, core.Extension{})` for storage without HTTP listeners. Check errors and defer `runtime.Close()` after a successful open.
 
 Give public handlers `runtime.Reader()` for published snapshots. Reserve `runtime.Write` for trusted code: authenticate the actor and supply the record ID and current revision for updates. Use `core.WithLocale(ctx, "fr")` to select a locale. For a custom server with listeners, use `core.Run` instead of `core.Open`.
+
+### Embedded reads
+
+Pass `runtime.Public()` to public handlers. Keep `runtime.Trusted()` and `runtime.Schema()` behind your own authorization: the first reads working copies and private audit data, the second returns a detached copy of the complete schema. `runtime.Reader()` remains supported.
+
+```go
+page, err := runtime.Trusted().History(ctx, "posts", id, core.HistoryOptions{Limit: 10})
+if err != nil { return err }
+if len(page.Items) == 0 { return core.ErrNotFound }
+revision := page.Items[0].Record.Revision
+record, err := runtime.Trusted().Revision(ctx, "posts", id, revision)
+```
+
+History includes deletions. Pass nonzero `page.Next` as `Before` for the next page (default 20, maximum 100). A translation uses its historical source baseline, without fallback. Run `go test ./core -run TestReadCapabilities` for a complete example on temporary storage.
+
+Both readers support `GetMany(ctx, "posts", ids)` and `Resolve(ctx, refs)` (up to 4096 inputs, grouped by collection in chunks of 500). Missing or invisible IDs are omitted. `Lookup(ctx, "posts", "slug", "intro")` checks a unique string against the selected snapshot; public lookups reject private and conditional fields. For exports, use `Scan(ctx, "posts", core.ScanOptions{AfterID: cursor, Limit: 200})` in ascending ID order. Set `cursor = page.Next` until zero (default 100, maximum 500). Separate queries can see different commits. Run `go test ./core -run TestBatchReads`.
+
+For a single snapshot across collections, use `runtime.Public().View(ctx, func(v *core.PublicView) error { /* read through v */ return nil })` or the trusted equivalent. Use only the supplied reader in the callback; do not retain it, nest views or call external services. SQLite uses one connection per runtime. Set a deadline and keep the callback short. See `go test ./core -run TestReadView` for a concurrent example.
+
+### Transaction policies
+
+Use `core.OpenWith(cfg, core.WithExtension(ext), core.WithPolicy(check))` for an embedded runtime or `core.RunWith` for the built-in transports. Install the same policy on every writer. `BeforeWrite` still runs before the transaction. The policy runs once per requested mutation, after validation and before commit. Its `Before` and `After` contain trusted working and published snapshots for the exact locale, without fallback. Missing snapshots are nil. Changing these copies has no effect.
+
+```go
+func check(ctx context.Context, v *core.WriteView, c core.Change) error {
+    if c.Action == "publish" && c.Collection == "posts" && c.After.Live.Data["approved"] != true {
+        return core.ErrForbidden
+    }
+    return nil
+}
+```
+
+An error rolls back the entire write, including derived translation deletions. Use `v` for reads only during the callback; don't call the runtime or external services. Reads of unrelated documents do not lock them against concurrent updates. Run `go test ./core ./internal/api -run Policy`.
+
+### Document references
+
+```yaml
+name: posts
+fields:
+  author: {type: relation, collection: authors, required: true}
+  related: {type: relation, collection: posts, multiple: true, max: 10}
+```
+
+Declare `authors` in another manifest. Store logical IDs, e.g. `{"author":1,"related":[3,7]}`. Ordered lists accept up to 100 distinct IDs. Top-level references support `localized`, `private` and `publicWhen`; query them separately, not through search, filters or sorting. `field.Relation()` returns the target name and multiplicity without changing the 1.x Field layout. Drafts may link to drafts. Publishing requires visible targets for required public links. Remove references from both working and published versions before deleting a target. Restore rechecks references. For imports, map source IDs to local IDs before writing links. The index is derived from active revisions; `runtime.RebuildRelations(ctx)` rebuilds it under write locks. Upgrade all writers before enabling relations. Run `go test ./core -run TestRelationIntegrity`.
+
+Read one hop at a time: `edges, err := v.Outgoing(ctx, refs, core.RelationQuery{Fields: []string{"related"}})` or `v.Incoming(ctx, refs, core.RelationQuery{FromCollection: "posts"})`. Resolve the resulting `edge.Target` or `edge.Source` references with `v.Resolve` in the same view. Up to 500 input references; page with `Offset` and `Limit` (default 100, maximum 500). Order: source collection, ID, field, visible position. Public reads, including previews, omit unavailable single targets and compact lists. Use a visited set and a budget for cycles. See `go test ./core -run TestRelationVisibility`.
+
+### Durable events (opt in)
+
+Upgrade and stop all old writers **before enabling** this feature. Back up the DB. `core.OpenWith(cfg, core.WithOutbox(core.OutboxConfig{}))` (or `RunWith`) enables it persistently. Do not downgrade or mix writer versions. Updated binaries refuse to reopen an enabled DB without the option. The migration also pins existing collection manifests against replacement by 1.0 writers (a SQLite trigger or a foreign key on server databases). No background service starts automatically.
+
+```go
+sub, err := runtime.Subscribe(ctx, "search")
+if err != nil { return err }
+return sub.Consume(ctx, apply) // apply(context.Context, core.Event) error
+```
+
+Register each stable name **before** the initial scan: a new queue receives future commits, not past history. Registrations and commits share a short database lock. Each change writes one delivery per registered name, in the same transaction. Event IDs are ordered within this database; events contain trusted metadata, not content. Consumers are independent. Delivery is at least once: deduplicate by ID and honor the handler deadline (default lease one minute). A successful handler removes that delivery. A failed head stays queued; `Consume` returns the error, so restart it with backoff. `Retry` clears the delay (default one second), not an active lease. Use `Pending` to monitor backlog and `ProcessNext` for one attempt. Don't create per-request names: abandoned queues keep accumulating events. Run `go test ./core -run Outbox`.
+
+### Rebuild a search projection
+
+Run `go run ./examples/embedded` from this checkout for a standalone HTTP search handler with in-memory SQLite and no external services. [The example](examples/embedded/main.go) subscribes before scanning, builds an empty replacement index, takes `sub.Checkpoint(ctx)`, and processes the queue until `sub.CaughtUp(ctx, through)` confirms delivery through that generation. During a rebuild, stop other consumers of that name. Switch only after success, then continue `Consume` on the replacement. Restart from an empty index if the build fails.
+
+Re-read public data for every requested locale, not just the changed translation. Use the event ID as an ordered version for upserts **and deletions**, not `Record.Revision`. Real adapters need atomic version checks or equivalent serialization. The demo indexes only public scalar text, resolves IDs again before responding and rebuilds on every schema reload. On visibility changes, withdraw old results before switching schemas. `go test ./examples/embedded` exercises replay, translation fallback, unpublish, restore and field visibility.
 
 ## Contributing and security
 

@@ -24,8 +24,9 @@ import (
 
 // App owns the enabled HTTP servers and their shared resources.
 type App struct {
-	cfg *config.Config
-	ext Extension
+	cfg     *config.Config
+	ext     Extension
+	Storage store.Options
 }
 
 // Extension runs trusted Go code compiled into a custom distribution.
@@ -128,7 +129,7 @@ func (a *App) Run() error {
 	if err := c.Check(); err != nil {
 		return err
 	}
-	r, err := Open(c, a.ext)
+	r, err := OpenWith(c, a.ext, a.Storage)
 	if err != nil {
 		return err
 	}

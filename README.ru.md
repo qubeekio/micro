@@ -2,7 +2,7 @@
 
 ![Micro · The CMS for AI agents](.github/assets/micro.jpg)
 
-[![v1.0.0](.github/assets/release.svg)](https://github.com/qubeekio/micro/releases/tag/v1.0.0) [![22 MCP tools](.github/assets/mcp.svg)](#как-подключить-агента) [![Go 1.26+](.github/assets/go.svg)](#библиотека-go) [![Docker](.github/assets/docker.svg)](#docker-без-compose)
+[![v1.1.0](.github/assets/release.svg)](https://github.com/qubeekio/micro/releases/tag/v1.1.0) [![22 MCP tools](.github/assets/mcp.svg)](#как-подключить-агента) [![Go 1.26+](.github/assets/go.svg)](#библиотека-go) [![Docker](.github/assets/docker.svg)](#docker-без-compose)
 
 [![SQLite](.github/assets/sqlite.svg)](#базы-данных) [![PostgreSQL](.github/assets/postgresql.svg)](#базы-данных) [![MySQL](.github/assets/mysql.svg)](#базы-данных) [![MariaDB](.github/assets/mariadb.svg)](#базы-данных)
 
@@ -24,7 +24,7 @@
 
 ```sh
 mkdir -m 700 my-site && cd my-site
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.0.0 init
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.1.0 init
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/api/v1/articles
 ```
@@ -135,7 +135,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/articles
 docker run --rm --env-file .micro.env \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
   -v micro-data:/data -v "$PWD/collections:/config:ro" \
-  ghcr.io/qubeekio/micro:1.0.0
+  ghcr.io/qubeekio/micro:1.1.0
 ```
 
 ## Базы данных
@@ -153,12 +153,12 @@ docker run --rm --env-file .micro.env \
 
 ## Установка на Linux
 
-Для Debian 13 скачайте из [одного релиза](https://github.com/qubeekio/micro/releases/tag/v1.0.0) архив под вашу архитектуру (`amd64` или `arm64`) и `SHA256SUMS` в пустую папку. Выполните в ней:
+Для Debian 13 скачайте из [одного релиза](https://github.com/qubeekio/micro/releases/tag/v1.1.0) архив под вашу архитектуру (`amd64` или `arm64`) и `SHA256SUMS` в пустую папку. Выполните в ней:
 
 ```sh
 sudo apt-get install libvips42t64 ca-certificates
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf "micro-v1.0.0-linux-$(dpkg --print-architecture).tar.gz"
+tar -xzf "micro-v1.1.0-linux-$(dpkg --print-architecture).tar.gz"
 sudo install -m 0755 micro /usr/local/bin/micro
 mkdir -m 700 my-site && cd my-site
 micro init
@@ -205,9 +205,73 @@ micro i18n import --collection articles --locale ru < ru.json
 
 ## Библиотека Go
 
-Чтобы работать без отдельного сервера, выполните `go get github.com/qubeekio/micro/core@v1.0.0`. Для сборки нужны cgo, компилятор C, pkg-config и заголовки libvips.
+Чтобы работать без отдельного сервера, выполните `go get github.com/qubeekio/micro/core@v1.1.0`. Для сборки нужны cgo, компилятор C, pkg-config и заголовки libvips.
 
 Прочитайте настройки через `core.Load()`, откройте хранилище через `core.Open(cfg, core.Extension{})`. Проверьте ошибки и запланируйте `defer runtime.Close()`. Для сайта используйте `runtime.Reader()`, для записи — `runtime.Write` только после проверки прав. Язык задаёт `core.WithLocale(ctx, "ru")`. Чтобы запустить и HTTP-интерфейсы, используйте `core.Run`.
+
+### Чтение из приложения
+
+Публичным обработчикам передавайте `runtime.Public()`. Доступ к `runtime.Trusted()` и `runtime.Schema()` проверяйте в приложении: первый открывает черновики и приватную историю, второй возвращает независимую копию полной схемы. Прежний `runtime.Reader()` поддерживается.
+
+```go
+page, err := runtime.Trusted().History(ctx, "posts", id, core.HistoryOptions{Limit: 10})
+if err != nil { return err }
+if len(page.Items) == 0 { return core.ErrNotFound }
+revision := page.Items[0].Record.Revision
+record, err := runtime.Trusted().Revision(ctx, "posts", id, revision)
+```
+
+История включает удаления. Ненулевой `page.Next` передавайте в `Before` следующей страницы (по умолчанию 20 записей, максимум 100). Перевод использует историческую базовую ревизию оригинала без подстановки другого языка. Полный пример на временной БД: `go test ./core -run TestReadCapabilities`.
+
+Оба режима поддерживают `GetMany(ctx, "posts", ids)` и `Resolve(ctx, refs)` (до 4096 входных ссылок, по 500 на запрос к одной коллекции). Отсутствующие и невидимые ID пропускаются. `Lookup(ctx, "posts", "slug", "intro")` сверяет уникальную строку с выбранным снимком; публичный поиск запрещает приватные и условные поля. Для экспорта по возрастанию ID вызывайте `Scan(ctx, "posts", core.ScanOptions{AfterID: cursor, Limit: 200})` и присваивайте `cursor = page.Next` до нуля (по умолчанию 100, максимум 500). Между запросами данные могут меняться. Пример: `go test ./core -run TestBatchReads`.
+
+Для единого снимка нескольких коллекций используйте `runtime.Public().View(ctx, func(v *core.PublicView) error { /* чтение через v */ return nil })` или доверенный аналог. Внутри функции читайте только через `v`; не сохраняйте его, не открывайте вложенные снимки и не вызывайте внешние сервисы. В SQLite у каждого runtime одно соединение. Ограничивайте время работы контекстом. Пример с конкурентной записью: `go test ./core -run TestReadView`.
+
+### Транзакционные проверки
+
+Используйте `core.OpenWith(cfg, core.WithExtension(ext), core.WithPolicy(check))` для встраивания и `core.RunWith` для штатных транспортов. Установите одинаковую политику на всех процессах записи. `BeforeWrite` по-прежнему работает до транзакции. Проверка вызывается один раз на запрошенную операцию после валидации, до фиксации. `Before` и `After` содержат доверенные снимки рабочей и опубликованной версий для точной локали без подстановки. Отсутствующий снимок равен nil. Изменение этих копий не влияет на запись.
+
+```go
+func check(ctx context.Context, v *core.WriteView, c core.Change) error {
+    if c.Action == "publish" && c.Collection == "posts" && c.After.Live.Data["approved"] != true {
+        return core.ErrForbidden
+    }
+    return nil
+}
+```
+
+Ошибка откатывает всю операцию, включая зависимые удаления переводов. Читайте через `v` только внутри функции, не вызывайте runtime или сторонние сервисы. Чтение других документов не блокирует их конкурентное обновление. Пример: `go test ./core ./internal/api -run Policy`.
+
+### Ссылки между документами
+
+```yaml
+name: posts
+fields:
+  author: {type: relation, collection: authors, required: true}
+  related: {type: relation, collection: posts, multiple: true, max: 10}
+```
+
+Объявите `authors` в другом манифесте. Храните логические ID, например `{"author":1,"related":[3,7]}`. В упорядоченном списке до 100 разных ID. Ссылки верхнего уровня поддерживают `localized`, `private` и `publicWhen`; запрашивайте их отдельно, не через поиск, фильтры или сортировку. `field.Relation()` возвращает имя цели и признак множественности без изменения структуры Field из 1.x. Черновики могут ссылаться на черновики. При публикации цели обязательных публичных ссылок должны быть видимы. Перед удалением цели уберите ссылки из рабочих и опубликованных версий. Восстановление повторно проверяет ссылки. При импорте сопоставьте исходные ID с местными до записи ссылок. Индекс строится из активных ревизий; `runtime.RebuildRelations(ctx)` пересоздаёт его с блокировкой записи. До включения связей обновите все пишущие процессы. Пример: `go test ./core -run TestRelationIntegrity`.
+
+Запрашивайте один шаг: `edges, err := v.Outgoing(ctx, refs, core.RelationQuery{Fields: []string{"related"}})` или `v.Incoming(ctx, refs, core.RelationQuery{FromCollection: "posts"})`. Получите документы по `edge.Target` или `edge.Source` через `v.Resolve` в том же снимке. До 500 входных ссылок; страницы задают `Offset` и `Limit` (по умолчанию 100, максимум 500). Порядок: коллекция источника, ID, поле, видимая позиция. Публичные ответы и предпросмотр пропускают недоступные одиночные ссылки и убирают пропуски в списках. При обходе циклов ограничивайте число узлов и отмечайте посещённые. Пример: `go test ./core -run TestRelationVisibility`.
+
+### Надёжная доставка событий (опционально)
+
+**До включения** остановите все старые процессы записи, обновите их и создайте резервную копию БД. `core.OpenWith(cfg, core.WithOutbox(core.OutboxConfig{}))` (или `RunWith`) включает режим постоянно. Не возвращайтесь на старую версию и не смешивайте версии. Обновлённые бинарники откажутся открыть такую БД без опции. Миграция также защищает манифесты существующих коллекций от замены процессами версии 1.0 (триггер в SQLite, внешний ключ в серверных СУБД). Фоновый процесс сам не запускается.
+
+```go
+sub, err := runtime.Subscribe(ctx, "search")
+if err != nil { return err }
+return sub.Consume(ctx, apply) // apply(context.Context, core.Event) error
+```
+
+Регистрируйте каждое постоянное имя **до** начального сканирования: новая очередь получает будущие изменения, а не историю. Регистрация и фиксация записей используют общую краткую блокировку. Каждое изменение добавляет по заданию на подписчика в той же транзакции. ID упорядочены в пределах БД; события содержат доверенные метаданные без контента. Подписчики независимы. Возможна повторная доставка: учитывайте ID и срок обработки (аренда по умолчанию одна минута). Успех удаляет задание. При ошибке оно остаётся первым, `Consume` возвращает ошибку, его нужно перезапустить с задержкой. `Retry` сбрасывает задержку повтора (по умолчанию секунда), но не активную аренду. `Pending` показывает размер очереди, `ProcessNext` делает одну попытку. Не создавайте имя на каждый запрос: заброшенные очереди продолжают накапливать события. Пример: `go test ./core -run Outbox`.
+
+### Восстановление поискового индекса
+
+Из корня проекта запустите `go run ./examples/embedded`: это собственный HTTP-обработчик поиска с SQLite в памяти без внешних сервисов. [Пример](examples/embedded/main.go) регистрирует подписку до сканирования, строит новый пустой индекс, получает `sub.Checkpoint(ctx)` и обрабатывает очередь, пока `sub.CaughtUp(ctx, through)` не подтвердит доставку до этой отметки. На время перестроения остановите остальные обработчики того же имени. Переключайтесь только после успеха, затем продолжайте `Consume` для нового индекса. После ошибки начинайте с пустого индекса.
+
+Перечитывайте публичные данные для всех запрошенных языков, а не только изменённого перевода. Версия обновления **и удаления** — ID события, а не `Record.Revision`. Внешнему адаптеру нужна атомарная проверка версии или эквивалентная сериализация. Пример индексирует только публичный текст, повторно проверяет ID перед ответом и перестраивает индекс при каждой загрузке схемы. При изменении видимости отключите старую выдачу до смены схемы. `go test ./examples/embedded` проверяет повторы, подстановку языка, снятие с публикации, восстановление и видимость полей.
 
 ## Участие в проекте
 

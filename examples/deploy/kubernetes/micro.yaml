@@ -37,7 +37,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: micro
-          image: registry.example.com/private/micro:1.0.0 # Registry placeholder
+          image: registry.example.com/private/micro:1.1.0 # Registry placeholder
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false

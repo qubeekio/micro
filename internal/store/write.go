@@ -65,9 +65,24 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		checked := dialectOf(tx).lockManifestFirst()
 		if checked {
-			if err := checkManifest(tx, name, c); err != nil {
+			if err := checkManifest(tx, name, c, writerStamp(s.relationStamp, s.options.Outbox != nil)); err != nil {
 				return err
 			}
+		}
+		var before State
+		observe := s.options.Policy != nil || s.options.Outbox != nil
+		var events []Event
+		if locale != "" || (observe && action != "create") {
+			if err := lockOriginal(tx, name, id); err != nil {
+				return err
+			}
+		}
+		if observe && action != "create" {
+			state, err := policyState(tx, c, name, id, locale)
+			if err != nil {
+				return err
+			}
+			before = state
 		}
 		if locale != "" {
 			if err := v.translation(ctx, tx, name, c, expected); err != nil {
@@ -77,7 +92,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			return err
 		}
 		if !checked {
-			if err := checkManifest(tx, name, c); err != nil {
+			if err := checkManifest(tx, name, c, writerStamp(s.relationStamp, s.options.Outbox != nil)); err != nil {
 				return err
 			}
 		}
@@ -95,11 +110,50 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			return err
 		}
 		if action == "delete" && locale == "" && c.I18n != nil {
-			if err := deleteTranslations(tx, c, name, v); err != nil {
+			var cascades *[]Event
+			if s.options.Outbox != nil {
+				cascades = &events
+			}
+			if err := deleteTranslations(tx, c, name, v, cascades); err != nil {
 				return err
 			}
 		}
-		return reserve(tx, c, name, v)
+		if err := reserve(tx, c, name, v); err != nil {
+			return err
+		}
+		if s.relationStamp != "" {
+			if err := maintainRelations(tx, s.schema, c, v); err != nil {
+				return err
+			}
+		}
+		if !observe {
+			return nil
+		}
+		logicalID := v.RecordID
+		if locale != "" {
+			logicalID = v.LogicalID
+		}
+		after, err := policyState(tx, c, name, logicalID, locale)
+		if err != nil {
+			return err
+		}
+		languageCode := locale
+		if languageCode == "" && c.I18n != nil {
+			languageCode = c.I18n.Default
+		}
+		change := Change{Collection: name, ID: logicalID, Locale: languageCode, Actor: actor, Action: action, Revision: v.Revision, Target: target, Before: before, After: after}
+		if s.options.Outbox != nil {
+			events = append(events, eventFor(change, v.CreatedAt))
+		}
+		if s.options.Policy != nil {
+			if err := s.options.Policy(ctx, &Store{db: tx, schema: s.schema, relationStamp: s.relationStamp}, change); err != nil {
+				return err
+			}
+		}
+		if len(events) > 0 {
+			return enqueue(tx, events)
+		}
+		return nil
 	}, dialectOf(s.db).writeOptions())
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return core.Record{}, core.ErrConflict
@@ -110,12 +164,12 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 	return v.record(c, false), nil
 }
 
-func checkManifest(tx *gorm.DB, name string, c core.Collection) error {
+func checkManifest(tx *gorm.DB, name string, c core.Collection, stamp string) error {
 	var active contentManifest
 	if err := dialectOf(tx).manifestLock(tx, false).Where("collection=?", name).Take(&active).Error; err != nil {
 		return err
 	}
-	expected, err := manifest(name, c)
+	expected, err := manifest(name, c, stamp)
 	if err != nil {
 		return err
 	}

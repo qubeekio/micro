@@ -14,9 +14,11 @@ import (
 
 // Store owns the connection pool and uses a read-only schema.
 type Store struct {
-	db     *gorm.DB
-	pool   *sql.DB
-	schema core.Schema
+	db            *gorm.DB
+	pool          *sql.DB
+	schema        core.Schema
+	options       Options
+	relationStamp string
 }
 
 type contentHead struct {
@@ -58,6 +60,18 @@ func Open(path string, s core.Schema) (*Store, error) { return OpenDSN("sqlite",
 
 // OpenDSN initializes a store without logging credentials or content.
 func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
+	return OpenWith(driver, dsn, s, Options{})
+}
+
+// OpenWith binds lifecycle settings before the first write.
+func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
+	if opts.Outbox != nil {
+		cfg, err := opts.Outbox.normalized()
+		if err != nil {
+			return nil, err
+		}
+		opts.Outbox = cfg
+	}
 	dialect, err := connector(driver, dsn)
 	if err != nil {
 		return nil, err
@@ -77,7 +91,20 @@ func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
 		pool.Close()
 		return nil, errors.New("store: cannot initialize database")
 	}
-	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s) }); err != nil {
+	stamp := relationStamp(s)
+	if stamp != "" {
+		if err := dialectOf(db).migrateRelations(db); err != nil {
+			pool.Close()
+			return nil, errors.New("store: cannot initialize relations")
+		}
+	}
+	if opts.Outbox != nil {
+		if err := dialectOf(db).migrateOutbox(db); err != nil {
+			pool.Close()
+			return nil, errors.New("store: cannot initialize outbox")
+		}
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error { return syncKeys(tx, s, stamp, opts.Outbox != nil) }); err != nil {
 		pool.Close()
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil, errors.Join(core.ErrConflict, errors.New("store: conflicting unique values in existing records"))
@@ -87,7 +114,7 @@ func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
 		}
 		return nil, errors.New("store: cannot synchronize unique fields")
 	}
-	return &Store{db: db, pool: pool, schema: s}, nil
+	return &Store{db: db, pool: pool, schema: s, options: opts, relationStamp: stamp}, nil
 }
 
 // Close releases the database connections.
@@ -166,7 +193,7 @@ func readOne(db *gorm.DB) (contentRevision, error) {
 }
 
 // Get reads the working copy or the last published snapshot.
-func (s *Store) Get(ctx context.Context, name string, id int64, public bool) (core.Record, error) {
+func (s *Store) get(ctx context.Context, name string, id int64, public bool) (core.Record, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Record{}, core.ErrNotFound
@@ -197,7 +224,7 @@ func revisions(db *gorm.DB, name string, id int64, locale string) *gorm.DB {
 
 // Preview returns the public fields of one exact revision. A deletion invalidates
 // earlier previews even if the same head is later restored or translated again.
-func (s *Store) Preview(ctx context.Context, name string, id, revision int64) (core.Record, error) {
+func (s *Store) preview(ctx context.Context, name string, id, revision int64) (core.Record, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Record{}, core.ErrNotFound

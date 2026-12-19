@@ -17,7 +17,7 @@ type contentManifest struct {
 	DefaultLocale string
 }
 
-func manifest(name string, c core.Collection) (contentManifest, error) {
+func manifest(name string, c core.Collection, stamp string) (contentManifest, error) {
 	// Patching filters the previous snapshot recursively, so even a new
 	// non-unique field must invalidate writers using the old schema.
 	// JSON sorts field names at every level; locale order is immaterial.
@@ -38,19 +38,35 @@ func manifest(name string, c core.Collection) (contentManifest, error) {
 	}
 	// Reuse the column checked by legacy writers. They cannot produce this
 	// prefix, so an already-running old binary also fails closed on write.
-	m.UniqueFields = fmt.Sprintf(":schema:v2:%x", sha256.Sum256(data))
+	m.UniqueFields = fmt.Sprintf(":schema:v2:%x", sha256.Sum256(append(data, stamp...)))
 	return m, nil
 }
 
 // syncKeys excludes writers while replacing reservations. Older databases have
 // no manifest and follow the same rebuild path as a changed field list.
-func syncKeys(tx *gorm.DB, s core.Schema) error {
+func syncKeys(tx *gorm.DB, s core.Schema, stamp string, outbox bool) error {
+	changed := false
 	if err := dialectOf(tx).lockSchema(tx); err != nil {
 		return err
 	}
+	var marker contentManifest
+	if err := dialectOf(tx).manifestLock(tx, true).Where("collection=?", ":outbox").Limit(1).Find(&marker).Error; err != nil {
+		return err
+	}
+	if marker.Collection != "" && !outbox {
+		return fmt.Errorf("%w: database requires outbox", core.ErrInvalid)
+	}
+	if marker.Collection == "" && outbox {
+		if err := tx.Create(&contentManifest{Collection: ":outbox", UniqueFields: "v1"}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&outboxClock{ID: 1}).Error; err != nil {
+			return err
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(s)) {
 		c := s[name]
-		next, err := manifest(name, c)
+		next, err := manifest(name, c, writerStamp(stamp, outbox))
 		if err != nil {
 			return err
 		}
@@ -62,6 +78,7 @@ func syncKeys(tx *gorm.DB, s core.Schema) error {
 		if active == next {
 			continue
 		}
+		changed = true
 		if active.DefaultLocale != "" && active.DefaultLocale != next.DefaultLocale {
 			var count int64
 			if err := tx.Model(&contentHead{}).Where("collection=?", name).Count(&count).Error; err != nil {
@@ -96,12 +113,21 @@ func syncKeys(tx *gorm.DB, s core.Schema) error {
 				}
 			}
 		}
-		if err := tx.Where("collection=?", name).Delete(&contentManifest{}).Error; err != nil {
+		if active.Collection == "" {
+			if err := tx.Create(&next).Error; err != nil {
+				return err
+			}
+		} else if err := tx.Model(&active).UpdateColumns(map[string]any{"unique_fields": next.UniqueFields, "default_locale": next.DefaultLocale}).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&next).Error; err != nil {
+	}
+	if outbox && dialectOf(tx) != "sqlite" {
+		if err := tx.Exec(`INSERT INTO outbox_bindings (collection) SELECT m.collection FROM content_manifests m LEFT JOIN outbox_bindings b ON b.collection=m.collection WHERE b.collection IS NULL`).Error; err != nil {
 			return err
 		}
+	}
+	if changed && stamp != "" {
+		return rebuildRelations(tx, s)
 	}
 	return nil
 }
