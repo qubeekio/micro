@@ -15,7 +15,7 @@ import (
 )
 
 // List processes a single ordered snapshot so totals cannot drift during pagination.
-func (s *Store) List(ctx context.Context, name string, q core.Query, public bool) (core.Page, error) {
+func (s *Store) list(ctx context.Context, name string, q core.Query, public bool) (core.Page, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Page{}, core.ErrNotFound

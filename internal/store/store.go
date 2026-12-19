@@ -135,8 +135,7 @@ func (v contentRevision) record(c core.Collection, public bool) core.Record {
 func filterSnapshot(data core.Data, fields map[string]core.Field, public bool) {
 	for key, value := range data {
 		f, ok := fields[key]
-		target, _ := f.Relation()
-		if !ok || public && (target != "" || f.Private || f.PublicWhen != "" && data[f.PublicWhen] != true) {
+		if !ok || public && (f.Private || f.PublicWhen != "" && data[f.PublicWhen] != true) {
 			delete(data, key)
 			continue
 		}
@@ -181,7 +180,7 @@ func readOne(db *gorm.DB) (contentRevision, error) {
 }
 
 // Get reads the working copy or the last published snapshot.
-func (s *Store) Get(ctx context.Context, name string, id int64, public bool) (core.Record, error) {
+func (s *Store) get(ctx context.Context, name string, id int64, public bool) (core.Record, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Record{}, core.ErrNotFound
@@ -212,7 +211,7 @@ func revisions(db *gorm.DB, name string, id int64, locale string) *gorm.DB {
 
 // Preview returns the public fields of one exact revision. A deletion invalidates
 // earlier previews even if the same head is later restored or translated again.
-func (s *Store) Preview(ctx context.Context, name string, id, revision int64) (core.Record, error) {
+func (s *Store) preview(ctx context.Context, name string, id, revision int64) (core.Record, error) {
 	c, ok := s.schema[name]
 	if !ok {
 		return core.Record{}, core.ErrNotFound

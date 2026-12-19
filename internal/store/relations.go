@@ -49,15 +49,25 @@ func hasRelations(c core.Collection) bool {
 // Check each field in a bounded query. Lock the target originals before the
 // existence check so concurrent deletion cannot commit past a new reference.
 func checkTargets(tx *gorm.DB, schema core.Schema, c core.Collection, v contentRevision) error {
+	// A published translation uses the shared publication, never the source draft.
+	data := v.Data
+	if v.Locale != "" {
+		data = maps.Clone(v.Data)
+		shared := v.Shared
+		if v.Action == "publish" {
+			var source contentRevision
+			if err := tx.Model(&contentHead{}).Select("COALESCE(src.data,'{}') AS shared").Joins("LEFT JOIN content_revisions src ON src.record_id=content_heads.id AND src.revision=COALESCE(NULLIF(content_heads.live,0),content_heads.shared_live)").Where("content_heads.id=?", v.LogicalID).Take(&source).Error; err != nil {
+				return err
+			}
+			shared = source.Shared
+		}
+		mergeShared(c, data, shared)
+	}
 	for _, key := range slices.Sorted(maps.Keys(c.Fields)) {
 		f := c.Fields[key]
 		target, _ := f.Relation()
 		if target == "" {
 			continue
-		}
-		data := v.Data
-		if v.Locale != "" && !f.Localized {
-			data = v.Shared
 		}
 		ids, err := f.RelationIDs(data[key])
 		if err != nil {
@@ -76,7 +86,7 @@ func checkTargets(tx *gorm.DB, schema core.Schema, c core.Collection, v contentR
 		if count != int64(len(ids)) {
 			return fmt.Errorf("%w: unavailable relation %s", core.ErrInvalid, key)
 		}
-		if v.Action != "publish" || !f.Required || f.Private || f.PublicWhen != "" && v.Data[f.PublicWhen] != true {
+		if v.Action != "publish" || !f.Required || f.Private || f.PublicWhen != "" && data[f.PublicWhen] != true {
 			continue
 		}
 		if err := snapshots(tx, target, schema[target], v.Locale, true).Where("h.id IN ?", ids).Count(&count).Error; err != nil {

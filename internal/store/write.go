@@ -136,7 +136,7 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 			languageCode = c.I18n.Default
 		}
 		change := Change{Collection: name, ID: logicalID, Locale: languageCode, Actor: actor, Action: action, Revision: v.Revision, Target: target, Before: before, After: after}
-		return s.options.Policy(ctx, &Store{db: tx, schema: s.schema}, change)
+		return s.options.Policy(ctx, &Store{db: tx, schema: s.schema, relationStamp: s.relationStamp}, change)
 	}, dialectOf(s.db).writeOptions())
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return core.Record{}, core.ErrConflict

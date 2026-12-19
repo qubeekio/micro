@@ -14,7 +14,7 @@ func (s *Store) View(ctx context.Context, fn func(*Store) error) error {
 		return core.ErrInvalid
 	}
 	return s.readTransaction(ctx, func(tx *gorm.DB) error {
-		return fn(&Store{db: tx, schema: s.schema})
+		return fn(&Store{db: tx, schema: s.schema, relationStamp: s.relationStamp})
 	})
 }
 

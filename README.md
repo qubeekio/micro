@@ -276,6 +276,8 @@ fields:
 
 Declare `authors` in another manifest. Store logical IDs, e.g. `{"author":1,"related":[3,7]}`. Ordered lists accept up to 100 distinct IDs. Top-level references support `localized`, `private` and `publicWhen`; query them separately, not through search, filters or sorting. `field.Relation()` returns the target name and multiplicity without changing the 1.x Field layout. Drafts may link to drafts. Publishing requires visible targets for required public links. Remove references from both working and published versions before deleting a target. Restore rechecks references. For imports, map source IDs to local IDs before writing links. The index is derived from active revisions; `runtime.RebuildRelations(ctx)` rebuilds it under write locks. Upgrade all writers before enabling relations. Run `go test ./core -run TestRelationIntegrity`.
 
+Read one hop at a time: `edges, err := v.Outgoing(ctx, refs, core.RelationQuery{Fields: []string{"related"}})` or `v.Incoming(ctx, refs, core.RelationQuery{FromCollection: "posts"})`. Resolve the resulting `edge.Target` or `edge.Source` references with `v.Resolve` in the same view. Up to 500 input references; page with `Offset` and `Limit` (default 100, maximum 500). Order: source collection, ID, field, visible position. Public reads, including previews, omit unavailable single targets and compact lists. Use a visited set and a budget for cycles. See `go test ./core -run TestRelationVisibility`.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)

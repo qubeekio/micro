@@ -39,7 +39,7 @@ func (s *Store) readScope(ctx context.Context, name string) (core.Collection, st
 }
 
 // GetMany resolves IDs in bounded chunks below the SQLite parameter limit.
-func (s *Store) GetMany(ctx context.Context, name string, ids []int64, public bool) (map[int64]core.Record, error) {
+func (s *Store) getMany(ctx context.Context, name string, ids []int64, public bool) (map[int64]core.Record, error) {
 	c, locale, err := s.readScope(ctx, name)
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (s *Store) Resolve(ctx context.Context, refs []Ref, public bool) (map[Ref]c
 
 // Lookup uses reservations only as candidates: a key can belong to a draft,
 // a publication, or both. Never return a match without checking the visible value.
-func (s *Store) Lookup(ctx context.Context, name, field, value string, public bool) (core.Record, error) {
+func (s *Store) lookup(ctx context.Context, name, field, value string, public bool) (core.Record, error) {
 	c, locale, err := s.readScope(ctx, name)
 	if err != nil {
 		return core.Record{}, err
@@ -140,7 +140,7 @@ func (s *Store) Lookup(ctx context.Context, name, field, value string, public bo
 }
 
 // Scan avoids COUNT and OFFSET. It is not a snapshot across calls outside View.
-func (s *Store) Scan(ctx context.Context, name string, opts ScanOptions, public bool) (ScanPage, error) {
+func (s *Store) scan(ctx context.Context, name string, opts ScanOptions, public bool) (ScanPage, error) {
 	c, locale, err := s.readScope(ctx, name)
 	if err != nil {
 		return ScanPage{}, err
