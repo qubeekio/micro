@@ -10,7 +10,7 @@ import (
 	"github.com/qubeekio/micro/core"
 )
 
-func openSDK(t testing.TB) *core.Runtime {
+func openSDK(t testing.TB, opts ...core.Option) *core.Runtime {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range map[string]string{
@@ -28,7 +28,7 @@ filters: [slug]
 			t.Fatal(err)
 		}
 	}
-	r, err := core.Open(&core.Config{SchemaDir: dir, DataDir: t.TempDir()}, core.Extension{})
+	r, err := core.OpenWith(&core.Config{SchemaDir: dir, DataDir: t.TempDir()}, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

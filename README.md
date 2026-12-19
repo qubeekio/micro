@@ -250,6 +250,21 @@ Both readers support `GetMany(ctx, "posts", ids)` and `Resolve(ctx, refs)` (up t
 
 For a single snapshot across collections, use `runtime.Public().View(ctx, func(v *core.PublicView) error { /* read through v */ return nil })` or the trusted equivalent. Use only the supplied reader in the callback; do not retain it, nest views or call external services. SQLite uses one connection per runtime. Set a deadline and keep the callback short. See `go test ./core -run TestReadView` for a concurrent example.
 
+### Transaction policies
+
+Use `core.OpenWith(cfg, core.WithExtension(ext), core.WithPolicy(check))` for an embedded runtime or `core.RunWith` for the built-in transports. Install the same policy on every writer. `BeforeWrite` still runs before the transaction. The policy runs once per requested mutation, after validation and before commit. Its `Before` and `After` contain trusted working and published snapshots for the exact locale, without fallback. Missing snapshots are nil. Changing these copies has no effect.
+
+```go
+func check(ctx context.Context, v *core.WriteView, c core.Change) error {
+    if c.Action == "publish" && c.Collection == "posts" && c.After.Live.Data["approved"] != true {
+        return core.ErrForbidden
+    }
+    return nil
+}
+```
+
+An error rolls back the entire write, including derived translation deletions. Use `v` for reads only during the callback; don't call the runtime or external services. Reads of unrelated documents do not lock them against concurrent updates. Run `go test ./core ./internal/api -run Policy`.
+
 ## Contributing and security
 
 [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Changelog](CHANGELOG.md) · [Releases](https://github.com/qubeekio/micro/releases)

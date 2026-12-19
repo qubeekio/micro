@@ -19,6 +19,11 @@ type Runtime struct {
 
 // Open initializes content storage without requiring HTTP configuration.
 func Open(cfg *config.Config, ext Extension) (*Runtime, error) {
+	return OpenWith(cfg, ext, store.Options{})
+}
+
+// OpenWith applies store options to the shared writer before exposing it.
+func OpenWith(cfg *config.Config, ext Extension, opts store.Options) (*Runtime, error) {
 	if cfg == nil {
 		return nil, core.ErrInvalid
 	}
@@ -41,7 +46,7 @@ func Open(cfg *config.Config, ext Extension) (*Runtime, error) {
 			return nil, fmt.Errorf("data directory: %w", err)
 		}
 	}
-	db, err := store.OpenDSN(c.DBDriver, c.DBDSN, s)
+	db, err := store.OpenWith(c.DBDriver, c.DBDSN, s, opts)
 	if err != nil {
 		return nil, fmt.Errorf("app: open storage: %w", err)
 	}

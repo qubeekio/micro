@@ -14,9 +14,10 @@ import (
 
 // Store owns the connection pool and uses a read-only schema.
 type Store struct {
-	db     *gorm.DB
-	pool   *sql.DB
-	schema core.Schema
+	db      *gorm.DB
+	pool    *sql.DB
+	schema  core.Schema
+	options Options
 }
 
 type contentHead struct {
@@ -58,6 +59,11 @@ func Open(path string, s core.Schema) (*Store, error) { return OpenDSN("sqlite",
 
 // OpenDSN initializes a store without logging credentials or content.
 func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
+	return OpenWith(driver, dsn, s, Options{})
+}
+
+// OpenWith binds lifecycle settings before the first write.
+func OpenWith(driver, dsn string, s core.Schema, opts Options) (*Store, error) {
 	dialect, err := connector(driver, dsn)
 	if err != nil {
 		return nil, err
@@ -87,7 +93,7 @@ func OpenDSN(driver, dsn string, s core.Schema) (*Store, error) {
 		}
 		return nil, errors.New("store: cannot synchronize unique fields")
 	}
-	return &Store{db: db, pool: pool, schema: s}, nil
+	return &Store{db: db, pool: pool, schema: s, options: opts}, nil
 }
 
 // Close releases the database connections.

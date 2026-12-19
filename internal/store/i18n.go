@@ -94,9 +94,6 @@ func snapshots(db *gorm.DB, name string, c core.Collection, locale string, publi
 // also acquires SQLite's write lock before reading either head.
 func (v *contentRevision) translation(ctx context.Context, tx *gorm.DB, name string, c core.Collection, expected int64) error {
 	id := v.RecordID
-	if err := tx.Exec("UPDATE content_heads SET head=head WHERE collection=? AND id=? AND original_id IS NULL", name, id).Error; err != nil {
-		return err
-	}
 	original, err := readOne(visible(tx, name, false).Where("h.id=? AND h.original_id IS NULL", id))
 	if err != nil {
 		return err

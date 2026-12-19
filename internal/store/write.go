@@ -69,6 +69,19 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 				return err
 			}
 		}
+		var before State
+		if locale != "" || (s.options.Policy != nil && action != "create") {
+			if err := lockOriginal(tx, name, id); err != nil {
+				return err
+			}
+		}
+		if s.options.Policy != nil && action != "create" {
+			state, err := policyState(tx, c, name, id, locale)
+			if err != nil {
+				return err
+			}
+			before = state
+		}
 		if locale != "" {
 			if err := v.translation(ctx, tx, name, c, expected); err != nil {
 				return err
@@ -99,7 +112,26 @@ func (s *Store) Write(ctx context.Context, actor, action, name string, id, revis
 				return err
 			}
 		}
-		return reserve(tx, c, name, v)
+		if err := reserve(tx, c, name, v); err != nil {
+			return err
+		}
+		if s.options.Policy == nil {
+			return nil
+		}
+		logicalID := v.RecordID
+		if locale != "" {
+			logicalID = v.LogicalID
+		}
+		after, err := policyState(tx, c, name, logicalID, locale)
+		if err != nil {
+			return err
+		}
+		languageCode := locale
+		if languageCode == "" && c.I18n != nil {
+			languageCode = c.I18n.Default
+		}
+		change := Change{Collection: name, ID: logicalID, Locale: languageCode, Actor: actor, Action: action, Revision: v.Revision, Target: target, Before: before, After: after}
+		return s.options.Policy(ctx, &Store{db: tx, schema: s.schema}, change)
 	}, dialectOf(s.db).writeOptions())
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return core.Record{}, core.ErrConflict
