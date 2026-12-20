@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -20,6 +21,13 @@ var identifier = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 
 // Load reads a directory of trusted, deployment-owned collection manifests.
 func Load(dir string) (Schema, error) {
+	return LoadWithModules(dir, nil)
+}
+
+// LoadWithModules combines directory collections and embedded YAML manifests
+// keyed by collection name. Each module resolves relations only within its own
+// map and does not inherit the directory's locale configuration.
+func LoadWithModules(dir string, modules []map[string]string) (Schema, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("schema directory: %w", err)
@@ -56,19 +64,69 @@ func Load(dir string) (Schema, error) {
 		}
 		out[c.Name] = c
 	}
+	if err := out.checkRelations(); err != nil {
+		return nil, err
+	}
+	for i, manifests := range modules {
+		module, err := ParseModule(manifests)
+		if err != nil {
+			return nil, fmt.Errorf("module %d: %w", i, err)
+		}
+		for _, name := range slices.Sorted(maps.Keys(module)) {
+			if _, ok := out[name]; ok {
+				return nil, fmt.Errorf("module %d: duplicate collection %s", i, name)
+			}
+		}
+		maps.Copy(out, module)
+	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("schema: no .yaml collections in %s", dir)
 	}
-	for name, c := range out {
+	return out, nil
+}
+
+// ParseModule validates a self-contained set of collection manifests.
+func ParseModule(manifests map[string]string) (Schema, error) {
+	module := Schema{}
+	for _, name := range slices.Sorted(maps.Keys(manifests)) {
+		c, err := moduleCollection(name, manifests[name])
+		if err != nil {
+			return nil, fmt.Errorf("collection %q: %w", name, err)
+		}
+		module[name] = c
+	}
+	if err := module.checkRelations(); err != nil {
+		return nil, err
+	}
+	return module, nil
+}
+
+func moduleCollection(name, text string) (Collection, error) {
+	var manifest collectionManifest
+	if err := decodeYAML(strings.NewReader(text), &manifest); err != nil {
+		return Collection{}, err
+	}
+	if manifest.Name != name {
+		return Collection{}, fmt.Errorf("manifest name %q does not match key", manifest.Name)
+	}
+	c, err := manifest.collection(nil)
+	if err != nil {
+		return Collection{}, err
+	}
+	return c, c.check()
+}
+
+func (s Schema) checkRelations() error {
+	for name, c := range s {
 		for key, f := range c.Fields {
 			if target, _ := f.Relation(); target != "" {
-				if _, ok := out[target]; !ok {
-					return nil, fmt.Errorf("%s.%s: unknown target %s", name, key, target)
+				if _, ok := s[target]; !ok {
+					return fmt.Errorf("%s.%s: unknown target %s", name, key, target)
 				}
 			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func decodeManifest(path string, dst any) error {
@@ -77,7 +135,11 @@ func decodeManifest(path string, dst any) error {
 		return err
 	}
 	defer f.Close()
-	dec := yaml.NewDecoder(f)
+	return decodeYAML(f, dst)
+}
+
+func decodeYAML(r io.Reader, dst any) error {
+	dec := yaml.NewDecoder(r)
 	dec.KnownFields(true)
 	if err := dec.Decode(dst); err != nil {
 		return err

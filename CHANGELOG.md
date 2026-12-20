@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.0 (2026-12-20)
+
+- Register embedded collection modules on a shared Micro runtime with `core.WithModule`.
+- Mount handlers on existing listeners with host authentication and schema-scoped previews.
+- Validate module relations independently and run collection-specific checks in the host transaction.
+
+The stock binary needs no new settings. See [embedded modules](README.md#embedded-modules) for custom builds.
+
 ## v1.1.0 (2026-12-19)
 
 - Read published or trusted snapshots, batch IDs across collections, scan by ID and inspect revision history in Go.

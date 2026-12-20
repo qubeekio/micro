@@ -21,6 +21,7 @@ type TransactionPolicy func(context.Context, *WriteView, Change) error
 type settings struct {
 	extension Extension
 	storage   store.Options
+	modules   []app.Module
 }
 
 // Option configures a single runtime. Options are applied in argument order.
@@ -63,7 +64,7 @@ func OpenWith(cfg *Config, opts ...Option) (*Runtime, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := app.OpenWith(cfg, s.extension, s.storage)
+	r, err := app.OpenWith(cfg, s.extension, s.storage, s.modules...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,5 +82,6 @@ func RunWith(cfg *Config, opts ...Option) error {
 	}
 	a := app.New(cfg, s.extension)
 	a.Storage = s.storage
+	a.Modules = s.modules
 	return a.Run()
 }

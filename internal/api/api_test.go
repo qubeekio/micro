@@ -131,6 +131,25 @@ func TestMutations(t *testing.T) {
 		t.Fatal(w, f)
 	}
 }
+func TestAuthenticate(t *testing.T) {
+	t.Parallel()
+	if IsAdmin(t.Context()) {
+		t.Fatal("anonymous context has admin rights")
+	}
+	h := Authenticate("a", "e", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsAdmin(r.Context()) {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	for token, want := range map[string]int{"": 401, "invalid": 401, "e": 403, "a": 204} {
+		if w := request(h, "GET", "/", token, "", ""); w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("got %d, want %d with no-store", w.Code, want)
+		}
+	}
+}
+
 func TestPermissions(t *testing.T) {
 	t.Parallel()
 	for _, action := range []string{"publish", "unpublish", "delete", "media_publish"} {

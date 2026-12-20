@@ -11,13 +11,18 @@ import (
 
 func loadManifests(t *testing.T, files map[string]string) (Schema, error) {
 	t.Helper()
+	return Load(manifestDir(t, files))
+}
+
+func manifestDir(t *testing.T, files map[string]string) string {
+	t.Helper()
 	dir := t.TempDir()
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return Load(dir)
+	return dir
 }
 
 const localesConfig = `i18n: {default: ru, locales: [ru,en], fallback: false}`

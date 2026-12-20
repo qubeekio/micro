@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -80,4 +82,80 @@ func TestPreviewLink(t *testing.T) {
 	fields["notes"] = core.Field{Type: "string", Private: true}
 	check(manage, "DELETE", "/manage/posts/1", "a", "2", "", 200)
 	check(pub, "GET", read, link.Token, "", "", 404)
+}
+
+func TestSharedStoreIsolation(t *testing.T) {
+	t.Parallel()
+	fields := map[string]core.Field{"title": {Type: "string"}}
+	posts := core.Collection{Name: "posts", Fields: fields}
+	pages := core.Collection{Name: "pages", Fields: fields}
+	all := core.Schema{"posts": posts, "pages": pages}
+	db, err := store.Open(filepath.Join(t.TempDir(), "db.sqlite"), all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cfg := PreviewConfig{URL: "https://site.test/review", Secret: strings.Repeat("s", 32)}
+	if issue, read := NewPreview(all, db, PreviewConfig{}, "a", "e"); issue != nil || read != nil {
+		t.Fatal("disabled preview returned handlers")
+	}
+	seedPublic, seed, _ := New(all, db, nil, "a", "e", cfg)
+	if w := request(seed, "POST", "/manage/pages", "a", "", `{"title":"draft"}`); w.Code != 201 {
+		t.Fatalf("seed page: %d", w.Code)
+	}
+	if w := request(seed, "POST", "/manage/pages/1/publish", "a", "1", ""); w.Code != 200 {
+		t.Fatalf("publish: %d", w.Code)
+	}
+	if w := request(seedPublic, "GET", "/api/v1/pages/1", "", "", ""); w.Code != 200 {
+		t.Fatalf("published page: %d", w.Code)
+	}
+	post, err := db.Write(t.Context(), "editor", "create", "posts", 0, 0, 0, core.Data{"title": "post"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, manage, mcp := New(core.Schema{"posts": posts}, db, nil, "a", "e", cfg)
+	issue, read := NewPreview(core.Schema{"pages": pages}, db, cfg, "a", "e")
+	if issue == nil || read == nil {
+		t.Fatal("missing preview handlers")
+	}
+	if _, err := issue(t.Context(), "posts", post.ID, 1); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("foreign collection: %v", err)
+	}
+	link, err := issue(t.Context(), "pages", 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _ := link["token"].(string)
+	if token == "" || link["url"] != cfg.URL+"#preview="+token || link["expires_at"] == nil {
+		t.Fatal("invalid preview response")
+	}
+	if w := request(read, "GET", "/review", token, "", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"title":"draft"`) {
+		t.Fatalf("own preview: %d", w.Code)
+	}
+	w := request(manage, "POST", fmt.Sprintf("/manage/posts/%d/preview", post.ID), "e", "1", "")
+	var postLink struct{ Token string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &postLink) != nil || postLink.Token == "" {
+		t.Fatal("missing post link")
+	}
+	for name, status := range map[string]int{
+		"foreign post link":  request(read, "GET", "/review", postLink.Token, "", "").Code,
+		"foreign page link":  request(pub, "GET", "/api/v1/preview/content", token, "", "").Code,
+		"public read":        request(pub, "GET", "/api/v1/pages/1", "", "", "").Code,
+		"management read":    request(manage, "GET", "/manage/pages/1", "a", "", "").Code,
+		"management write":   request(manage, "POST", "/manage/pages", "a", "", `{"title":"new"}`).Code,
+		"management preview": request(manage, "POST", "/manage/pages/1/preview", "a", "1", "").Code,
+	} {
+		if status != 404 {
+			t.Errorf("%s: got %d, want 404", name, status)
+		}
+	}
+	for tool, args := range map[string]string{
+		"content_get":     `{"collection":"pages","id":1}`,
+		"content_create":  `{"collection":"pages","data":{"title":"new"}}`,
+		"content_preview": `{"collection":"pages","id":1,"revision":1}`,
+	} {
+		if w := rpc(mcp, "a", tool, args); w.Code != 200 || !strings.Contains(w.Body.String(), `"isError":true`) {
+			t.Errorf("%s: expected tool error", tool)
+		}
+	}
 }

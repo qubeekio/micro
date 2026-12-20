@@ -25,6 +25,19 @@ func (p PreviewConfig) enabled(admin, editor string) bool {
 	return p.Secret != "" && c.CheckPreview() == nil
 }
 
+// NewPreview returns a schema-scoped issuer and GET handler, or nil for both
+// when disabled. Callers must authorize access before issuing a link.
+func NewPreview(schema core.Schema, db Store, cfg PreviewConfig, admin, editor string) (func(ctx context.Context, collection string, id, revision int64) (core.Data, error), http.Handler) {
+	if !cfg.enabled(admin, editor) {
+		return nil, nil
+	}
+	s := service{schema: schema, db: db, preview: cfg}
+	issue := func(ctx context.Context, collection string, id, revision int64) (core.Data, error) {
+		return s.issuePreview(ctx, command{collection: collection, id: id, revision: revision, query: core.Query{Locale: core.Locale(ctx)}})
+	}
+	return issue, http.HandlerFunc(s.readPreview)
+}
+
 type previewGrant struct {
 	Collection string `json:"collection"`
 	ID         int64  `json:"id"`
@@ -55,6 +68,10 @@ func (p PreviewConfig) verify(token string, now time.Time) (previewGrant, bool) 
 
 // Only a store with explicit, public-field-only revision reads may serve previews.
 func (s service) snapshot(ctx context.Context, g previewGrant) ([]byte, error) {
+	// Other handlers may share both the store and the signing configuration.
+	if _, ok := s.schema[g.Collection]; !ok {
+		return nil, core.ErrNotFound
+	}
 	db, ok := s.db.(interface {
 		Preview(context.Context, string, int64, int64) (core.Record, error)
 	})
