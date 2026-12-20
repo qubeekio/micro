@@ -64,18 +64,24 @@ func New(schema core.Schema, db Store, media Media, token, editorToken string, p
 		private.HandleFunc("POST /manage/media/"+action, s.rest("media_"+action))
 	}
 	manage = http.NewServeMux()
-	rest := authenticate(token, editorToken, private)
+	rest := Authenticate(token, editorToken, private)
 	manage.Handle("/manage", rest)
 	manage.Handle("/manage/", rest)
 
 	mcpMux = http.NewServeMux()
-	mcpMux.Handle("/mcp", authenticate(token, editorToken, mcp.NewWithAccess(s.tool, s.toolVisible)))
+	mcpMux.Handle("/mcp", Authenticate(token, editorToken, mcp.NewWithAccess(s.tool, s.toolVisible)))
 	return public, manage, mcpMux
 }
 
 type actorKey struct{}
 
-func authenticate(token, editorToken string, next http.Handler) http.Handler {
+// IsAdmin reports whether Authenticate identified an administrator.
+func IsAdmin(ctx context.Context) bool {
+	return ctx.Value(actorKey{}) == "admin"
+}
+
+// Authenticate applies the management API's bearer policy to a handler.
+func Authenticate(token, editorToken string, next http.Handler) http.Handler {
 	admin, editor := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(editorToken))
 	configured := strings.TrimSpace(token) != "" && admin != editor
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

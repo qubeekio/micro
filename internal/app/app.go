@@ -27,6 +27,7 @@ type App struct {
 	cfg     *config.Config
 	ext     Extension
 	Storage store.Options
+	Modules []Module
 }
 
 // Extension runs trusted Go code compiled into a custom distribution.
@@ -40,12 +41,21 @@ type Reader interface {
 	List(context.Context, string, core.Query, bool) (core.Page, error)
 	Get(context.Context, string, int64, bool) (core.Record, error)
 }
-type published struct{ db *store.Store }
+type published struct {
+	db      *store.Store
+	visible core.Schema
+}
 
 func (p published) List(ctx context.Context, n string, q core.Query, _ bool) (core.Page, error) {
+	if _, ok := p.visible[n]; !ok {
+		return core.Page{}, core.ErrNotFound
+	}
 	return p.db.List(ctx, n, q, true)
 }
 func (p published) Get(ctx context.Context, n string, id int64, _ bool) (core.Record, error) {
+	if _, ok := p.visible[n]; !ok {
+		return core.Record{}, core.ErrNotFound
+	}
 	return p.db.Get(ctx, n, id, true)
 }
 
@@ -78,6 +88,12 @@ type endpoint struct {
 }
 
 func routes(c *config.Config, s core.Schema, db *store.Store, m *media.Service, ext Extension) ([]endpoint, error) {
+	return runtimeRoutes(c, &Runtime{schema: s, writer: guarded{db, ext}}, m, nil)
+}
+
+func runtimeRoutes(c *config.Config, rt *Runtime, m *media.Service, modules []Module) ([]endpoint, error) {
+	db, ext := rt.writer.Store, rt.writer.ext
+	s := hostSchema(rt.schema, modules)
 	// Only this exact probe bypasses the private listeners' authentication.
 	withReadiness := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +114,8 @@ func routes(c *config.Config, s core.Schema, db *store.Store, m *media.Service, 
 	content, manage, rpc := api.New(s, guarded{db, ext}, m, c.Token, c.EditorToken, api.PreviewConfig{
 		Secret: c.PreviewSecret, URL: c.PreviewURL,
 	})
+	pub := http.NewServeMux()
+	pub.Handle("/api/v1/", content)
 	var endpoints []endpoint
 	if c.ManageEnabled {
 		endpoints = append(endpoints, endpoint{"management", c.ManageAddr, withReadiness(manage)})
@@ -105,22 +123,23 @@ func routes(c *config.Config, s core.Schema, db *store.Store, m *media.Service, 
 	if c.MCPEnabled {
 		endpoints = append(endpoints, endpoint{"mcp", c.MCPAddr, withReadiness(rpc)})
 	}
-	if !c.PublicEnabled {
-		return endpoints, nil
-	}
-	pub := http.NewServeMux()
-	pub.Handle("/api/v1/", content)
-	m.RegisterPublic(pub)
-	pub.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(core.Data{"version": version.Version, "commit": version.Commit, "date": version.Date})
-	})
-	if ext.Public != nil {
-		if err := ext.Public(pub, published{db}, s); err != nil {
-			return nil, err
+	if c.PublicEnabled {
+		m.RegisterPublic(pub)
+		pub.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(core.Data{"version": version.Version, "commit": version.Commit, "date": version.Date})
+		})
+		if ext.Public != nil {
+			if err := ext.Public(pub, rt.Reader(), s); err != nil {
+				return nil, err
+			}
 		}
+		endpoints = append(endpoints, endpoint{"public", c.PublicAddr, withReadiness(pub)})
 	}
-	return append(endpoints, endpoint{"public", c.PublicAddr, withReadiness(pub)}), nil
+	if err := mountModules(c, rt, modules, pub, manage, rpc); err != nil {
+		return nil, err
+	}
+	return endpoints, nil
 }
 
 // Run starts all enabled listeners or none. Shutdown drains requests before closing storage.
@@ -129,7 +148,7 @@ func (a *App) Run() error {
 	if err := c.Check(); err != nil {
 		return err
 	}
-	r, err := OpenWith(c, a.ext, a.Storage)
+	r, err := OpenWith(c, a.ext, a.Storage, a.Modules...)
 	if err != nil {
 		return err
 	}
@@ -139,7 +158,7 @@ func (a *App) Run() error {
 		return fmt.Errorf("media: %w", err)
 	}
 	defer m.Close()
-	endpoints, err := routes(c, r.schema, r.writer.Store, m, a.ext)
+	endpoints, err := runtimeRoutes(c, r, m, a.Modules)
 	if err != nil {
 		return err
 	}

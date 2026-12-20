@@ -250,6 +250,21 @@ Both readers support `GetMany(ctx, "posts", ids)` and `Resolve(ctx, refs)` (up t
 
 For a single snapshot across collections, use `runtime.Public().View(ctx, func(v *core.PublicView) error { /* read through v */ return nil })` or the trusted equivalent. Use only the supplied reader in the callback; do not retain it, nest views or call external services. SQLite uses one connection per runtime. Set a deadline and keep the callback short. See `go test ./core -run TestReadView` for a concurrent example.
 
+### Embedded modules
+
+Use `core.WithModule` in a custom binary to add collections without opening a second database or starting separate listeners. For example:
+
+```go
+module := core.Module{Collections: map[string]string{
+    "annotations": "name: annotations\nfields:\n  note: {type: string, required: true}\n",
+}}
+return core.RunWith(cfg, core.WithModule(module))
+```
+
+`core.OpenWith` loads the same collections and policies without calling `Mount`. Each module validates its own relations and does not inherit site locales. Names must be unique across the host and modules. Generic REST and MCP tools cannot access module collections. This is not a sandbox: compiled modules have trusted access to the shared runtime. Keep the same set of modules on all writers and back up the database before changing it.
+
+`Mount` borrows the runtime until shutdown. Register public handlers with `routes.Public`. `routes.Management` and `routes.MCP` apply the host's authentication; check `routes.IsAdmin` for privileged operations. When previews are enabled, authorize the caller before invoking `routes.IssuePreview` and mount `routes.ReadPreview` on a distinct GET route. See [module tests](internal/app/module_test.go).
+
 ### Transaction policies
 
 Use `core.OpenWith(cfg, core.WithExtension(ext), core.WithPolicy(check))` for an embedded runtime or `core.RunWith` for the built-in transports. Install the same policy on every writer. `BeforeWrite` still runs before the transaction. The policy runs once per requested mutation, after validation and before commit. Its `Before` and `After` contain trusted working and published snapshots for the exact locale, without fallback. Missing snapshots are nil. Changing these copies has no effect.
