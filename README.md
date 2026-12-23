@@ -68,6 +68,19 @@ The last command shows exactly what your site receives. Publishing created revis
 
 `tools/list` shows only tools available to your token and server configuration. For images, pass the `media_upload` ID to `media_render` (JPEG or WebP output). Use the rendered ID for `media_preview` and, as an admin, `media_publish`.
 
+`media_upload` accepts a JPEG or PNG up to 10 MiB as either `base64` or a public HTTPS `url` (no redirects, non-public IP ranges blocked, validated literal IP dialed directly). To keep binary data out of agent context:
+
+- Use the CLI against `APP_MANAGE_ADDR` (`APP_EDITOR_TOKEN` or `APP_TOKEN`; `publish` requires `APP_TOKEN`):
+
+  ```sh
+  micro media upload /path/to/cover.png
+  micro media upload --url https://cdn.example.com/cover.png
+  micro media render --id <original-id> --format webp --resize 512
+  micro media publish --id <version-id>
+  ```
+
+- Or wrap the HTTP MCP endpoint with [examples/mcp-media-proxy/proxy.mjs](examples/mcp-media-proxy/proxy.mjs), which adds `file_path` to `media_upload` and encodes regular local JPEG/PNG files to `base64` outside the model context (`MICRO_MCP_URL`, `MICRO_MCP_AUTHORIZATION`).
+
 In an MCP client running on the same machine, add an HTTP server at `http://127.0.0.1:8082/mcp`. Store only the value of `APP_EDITOR_TOKEN` from `.micro.env` in the client's secret store. Use it in the header `Authorization: Bearer <editor-token>`.
 
 Try this with the article you just published:

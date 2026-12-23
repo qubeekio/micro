@@ -47,7 +47,7 @@ func command() *cobra.Command {
 		}
 		return micro.Run(cfg, micro.Extension{})
 	}})
-	root.AddCommand(cli.SchemaCommand(), cli.I18nCommand(), &cobra.Command{
+	root.AddCommand(cli.SchemaCommand(), cli.I18nCommand(), cli.MediaCommand(), &cobra.Command{
 		Use: "healthcheck", Args: cobra.NoArgs, Short: "Check readiness of every enabled listener",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := projectConfig(cmd.Name())

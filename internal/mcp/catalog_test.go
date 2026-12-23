@@ -94,6 +94,15 @@ func TestMediaThroughMCP(t *testing.T) {
 	}
 	upload := call("editor", "media_upload", core.Data{"base64": base64.StdEncoding.EncodeToString(buf.Bytes())})["structuredContent"].(core.Data)
 	original := upload["id"].(string)
+	if call("editor", "media_upload", core.Data{})["isError"] != true {
+		t.Fatal("empty media_upload accepted")
+	}
+	if call("editor", "media_upload", core.Data{"base64": "YQ==", "url": "https://example.com/a.png"})["isError"] != true {
+		t.Fatal("both base64 and url accepted")
+	}
+	if call("editor", "media_upload", core.Data{"url": "https://127.0.0.1/local.png"})["isError"] != true {
+		t.Fatal("loopback url accepted")
+	}
 	if call("editor", "media_preview", core.Data{"id": original})["isError"] != true {
 		t.Fatal("original previewed")
 	}

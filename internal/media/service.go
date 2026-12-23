@@ -32,6 +32,7 @@ type Service struct {
 	root     *os.Root
 	clamAddr string
 	slots    chan struct{}
+	fetch    func(context.Context, string) ([]byte, error)
 }
 
 // New opens storage for authenticated uploads. A nonempty clamAddr requires a clean scan.
@@ -73,11 +74,31 @@ func (s *Service) Call(ctx context.Context, action string, args core.Data) (core
 		return nil, fmt.Errorf("media: busy: %w", core.ErrConflict)
 	}
 	if action == "media_upload" {
-		encoded, _ := args["base64"].(string)
-		if len(args) != 1 || len(encoded) == 0 || len(encoded) > base64.StdEncoding.EncodedLen(maxBytes) {
+		encoded, hasBase64 := args["base64"].(string)
+		rawURL, hasURL := args["url"].(string)
+		if len(args) != 1 || hasBase64 == hasURL {
 			return nil, core.ErrInvalid
 		}
-		data, err := base64.StdEncoding.Strict().DecodeString(encoded)
+		var data []byte
+		var err error
+		if hasURL {
+			if rawURL == "" {
+				return nil, core.ErrInvalid
+			}
+			fetcher := s.fetch
+			if fetcher == nil {
+				fetcher = fetchPublicImage
+			}
+			data, err = fetcher(ctx, rawURL)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			if len(encoded) == 0 || len(encoded) > base64.StdEncoding.EncodedLen(maxBytes) {
+				return nil, core.ErrInvalid
+			}
+			data, err = base64.StdEncoding.Strict().DecodeString(encoded)
+		}
 		if err != nil || len(data) == 0 || len(data) > maxBytes {
 			return nil, core.ErrInvalid
 		}

@@ -70,6 +70,19 @@ curl -fsS http://127.0.0.1:8080/api/v1/articles
 
 `tools/list` показывает только инструменты, доступные с вашим токеном и настройками сервера. Для изображений передайте ID из `media_upload` в `media_render` (результат — JPEG или WebP). Для `media_preview` и публикации администратором через `media_publish` используйте ID обработанной версии.
 
+`media_upload` принимает JPEG или PNG до 10 MiB как `base64` либо как публичный HTTPS `url` (без редиректов, с блокировкой непубличных IP-диапазонов и прямым подключением к проверенному IP). Чтобы не класть бинарные данные в контекст агента:
+
+- Используйте CLI с `APP_MANAGE_ADDR` (`APP_EDITOR_TOKEN` или `APP_TOKEN`; для `publish` нужен `APP_TOKEN`):
+
+  ```sh
+  micro media upload /path/to/cover.png
+  micro media upload --url https://cdn.example.com/cover.png
+  micro media render --id <original-id> --format webp --resize 512
+  micro media publish --id <version-id>
+  ```
+
+- Или оберните HTTP MCP через [examples/mcp-media-proxy/proxy.mjs](examples/mcp-media-proxy/proxy.mjs): прокси добавляет `file_path` к `media_upload` и локально кодирует обычные файлы JPEG/PNG в `base64` вне контекста модели (`MICRO_MCP_URL`, `MICRO_MCP_AUTHORIZATION`).
+
 В настройках MCP-клиента на том же компьютере добавьте HTTP-сервер `http://127.0.0.1:8082/mcp`. Скопируйте из `.micro.env` в хранилище секретов клиента только значение `APP_EDITOR_TOKEN`. Настройте заголовок `Authorization: Bearer <токен-редактора>`.
 
 Попробуйте на статье из примера:
