@@ -2,7 +2,7 @@
 
 ![Micro · The CMS for AI agents](.github/assets/micro.jpg)
 
-[![v1.2.0](.github/assets/release.svg?v1.2.0)](https://github.com/qubeekio/micro/releases/tag/v1.2.0) [![22 MCP tools](.github/assets/mcp.svg)](#как-подключить-агента) [![Go 1.26+](.github/assets/go.svg)](#библиотека-go) [![Docker](.github/assets/docker.svg)](#docker-без-compose)
+[![v1.3.0](.github/assets/release.svg?v1.3.0)](https://github.com/qubeekio/micro/releases/tag/v1.3.0) [![22 MCP tools](.github/assets/mcp.svg)](#как-подключить-агента) [![Go 1.26+](.github/assets/go.svg)](#библиотека-go) [![Docker](.github/assets/docker.svg)](#docker-без-compose)
 
 [![SQLite](.github/assets/sqlite.svg)](#базы-данных) [![PostgreSQL](.github/assets/postgresql.svg)](#базы-данных) [![MySQL](.github/assets/mysql.svg)](#базы-данных) [![MariaDB](.github/assets/mariadb.svg)](#базы-данных)
 
@@ -24,8 +24,8 @@
 
 ```sh
 mkdir -m 700 my-site && cd my-site
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.2.0 init
-export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.2.0
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.3.0 init
+export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.3.0
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/api/v1/articles
 ```
@@ -69,6 +69,19 @@ curl -fsS http://127.0.0.1:8080/api/v1/articles
 ## Как подключить агента
 
 `tools/list` показывает только инструменты, доступные с вашим токеном и настройками сервера. Для изображений передайте ID из `media_upload` в `media_render` (результат — JPEG или WebP). Для `media_preview` и публикации администратором через `media_publish` используйте ID обработанной версии.
+
+`media_upload` принимает JPEG или PNG до 10 MiB как `base64` либо как публичный HTTPS `url` (без редиректов, с блокировкой непубличных IP-диапазонов и прямым подключением к проверенному IP). Чтобы не класть бинарные данные в контекст агента:
+
+- Используйте CLI с `APP_MANAGE_ADDR` (`APP_EDITOR_TOKEN` или `APP_TOKEN`; для `publish` нужен `APP_TOKEN`):
+
+  ```sh
+  micro media upload /path/to/cover.png
+  micro media upload --url https://cdn.example.com/cover.png
+  micro media render --id <original-id> --format webp --resize 512
+  micro media publish --id <version-id>
+  ```
+
+- Или оберните HTTP MCP через [examples/mcp-media-proxy/proxy.mjs](examples/mcp-media-proxy/proxy.mjs): прокси добавляет `file_path` к `media_upload` и локально кодирует обычные файлы JPEG/PNG в `base64` вне контекста модели (`MICRO_MCP_URL`, `MICRO_MCP_AUTHORIZATION`).
 
 В настройках MCP-клиента на том же компьютере добавьте HTTP-сервер `http://127.0.0.1:8082/mcp`. Скопируйте из `.micro.env` в хранилище секретов клиента только значение `APP_EDITOR_TOKEN`. Настройте заголовок `Authorization: Bearer <токен-редактора>`.
 
@@ -136,7 +149,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/articles
 docker run --rm --env-file .micro.env \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
   -v micro-data:/data -v "$PWD/collections:/config:ro" \
-  ghcr.io/qubeekio/micro:1.2.0
+  ghcr.io/qubeekio/micro:1.3.0
 ```
 
 ## Базы данных
@@ -154,12 +167,12 @@ docker run --rm --env-file .micro.env \
 
 ## Установка на Linux
 
-Для Debian 13 скачайте из [одного релиза](https://github.com/qubeekio/micro/releases/tag/v1.2.0) архив под вашу архитектуру (`amd64` или `arm64`) и `SHA256SUMS` в пустую папку. Выполните в ней:
+Для Debian 13 скачайте из [одного релиза](https://github.com/qubeekio/micro/releases/tag/v1.3.0) архив под вашу архитектуру (`amd64` или `arm64`) и `SHA256SUMS` в пустую папку. Выполните в ней:
 
 ```sh
 sudo apt-get install libvips42t64 ca-certificates
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf "micro-v1.2.0-linux-$(dpkg --print-architecture).tar.gz"
+tar -xzf "micro-v1.3.0-linux-$(dpkg --print-architecture).tar.gz"
 sudo install -m 0755 micro /usr/local/bin/micro
 mkdir -m 700 my-site && cd my-site
 micro init
@@ -206,7 +219,7 @@ micro i18n import --collection articles --locale ru < ru.json
 
 ## Библиотека Go
 
-Чтобы работать без отдельного сервера, выполните `go get github.com/qubeekio/micro/core@v1.2.0`. Для сборки нужны cgo, компилятор C, pkg-config и заголовки libvips.
+Чтобы работать без отдельного сервера, выполните `go get github.com/qubeekio/micro/core@v1.3.0`. Для сборки нужны cgo, компилятор C, pkg-config и заголовки libvips.
 
 Прочитайте настройки через `core.Load()`, откройте хранилище через `core.Open(cfg, core.Extension{})`. Проверьте ошибки и запланируйте `defer runtime.Close()`. Для сайта используйте `runtime.Reader()`, для записи — `runtime.Write` только после проверки прав. Язык задаёт `core.WithLocale(ctx, "ru")`. Чтобы запустить и HTTP-интерфейсы, используйте `core.Run`.
 

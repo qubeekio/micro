@@ -2,7 +2,7 @@
 
 ![Micro · The CMS for AI agents](.github/assets/micro.jpg)
 
-[![v1.2.0](.github/assets/release.svg?v1.2.0)](https://github.com/qubeekio/micro/releases/tag/v1.2.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
+[![v1.3.0](.github/assets/release.svg?v1.3.0)](https://github.com/qubeekio/micro/releases/tag/v1.3.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
 
 [![SQLite](.github/assets/sqlite.svg)](#databases) [![PostgreSQL](.github/assets/postgresql.svg)](#databases) [![MySQL](.github/assets/mysql.svg)](#databases) [![MariaDB](.github/assets/mariadb.svg)](#databases)
 
@@ -24,8 +24,8 @@ Run these commands in the same terminal. `init` creates a project once. After th
 
 ```sh
 mkdir -m 700 my-site && cd my-site
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.2.0 init
-export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.2.0
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.3.0 init
+export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.3.0
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/api/v1/articles
 ```
@@ -67,6 +67,19 @@ The last command shows exactly what your site receives. Publishing created revis
 ## Connect an agent
 
 `tools/list` shows only tools available to your token and server configuration. For images, pass the `media_upload` ID to `media_render` (JPEG or WebP output). Use the rendered ID for `media_preview` and, as an admin, `media_publish`.
+
+`media_upload` accepts a JPEG or PNG up to 10 MiB as either `base64` or a public HTTPS `url` (no redirects, non-public IP ranges blocked, validated literal IP dialed directly). To keep binary data out of agent context:
+
+- Use the CLI against `APP_MANAGE_ADDR` (`APP_EDITOR_TOKEN` or `APP_TOKEN`; `publish` requires `APP_TOKEN`):
+
+  ```sh
+  micro media upload /path/to/cover.png
+  micro media upload --url https://cdn.example.com/cover.png
+  micro media render --id <original-id> --format webp --resize 512
+  micro media publish --id <version-id>
+  ```
+
+- Or wrap the HTTP MCP endpoint with [examples/mcp-media-proxy/proxy.mjs](examples/mcp-media-proxy/proxy.mjs), which adds `file_path` to `media_upload` and encodes regular local JPEG/PNG files to `base64` outside the model context (`MICRO_MCP_URL`, `MICRO_MCP_AUTHORIZATION`).
 
 In an MCP client running on the same machine, add an HTTP server at `http://127.0.0.1:8082/mcp`. Store only the value of `APP_EDITOR_TOKEN` from `.micro.env` in the client's secret store. Use it in the header `Authorization: Bearer <editor-token>`.
 
@@ -147,7 +160,7 @@ In the [initialized directory](#docker-compose), run this instead of `docker com
 docker run --rm --env-file .micro.env \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
   -v micro-data:/data -v "$PWD/collections:/config:ro" \
-  ghcr.io/qubeekio/micro:1.2.0
+  ghcr.io/qubeekio/micro:1.3.0
 ```
 
 Use a dedicated volume per site. If you bind a host directory to `/data`, make it writable by UID 1000.
@@ -172,7 +185,7 @@ For Debian 13, download the `linux-amd64` or `linux-arm64` archive and `SHA256SU
 ```sh
 sudo apt-get install libvips42t64 ca-certificates
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf "micro-v1.2.0-linux-$(dpkg --print-architecture).tar.gz"
+tar -xzf "micro-v1.3.0-linux-$(dpkg --print-architecture).tar.gz"
 sudo install -m 0755 micro /usr/local/bin/micro
 mkdir -m 700 my-site && cd my-site
 micro init
@@ -227,7 +240,7 @@ With `fallback: true`, a public filter on a localized unique field such as `slug
 
 ## Embed the core
 
-In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.2.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
+In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.3.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
 
 Import `github.com/qubeekio/micro/core`. Use `core.Load()` for environment settings and `core.Open(cfg, core.Extension{})` for storage without HTTP listeners. Check errors and defer `runtime.Close()` after a successful open.
 

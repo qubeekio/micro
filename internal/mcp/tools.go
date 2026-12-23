@@ -63,7 +63,7 @@ func catalog() []tool {
 		{"translation_outdated", "Find translations behind the source revision.", report, nil},
 		{"translation_diff", "Compare a translation with its source.", input(record.Properties, "collection", "locale", "id"), nil},
 		{"translation_create", "Create a translation using the original id, source head revision and localized fields.", input(fields{"collection": str, "locale": str, "id": num, "revision": num, "data": data}, "collection", "locale", "id", "revision", "data"), nil},
-		{"media_upload", "Upload a base64-encoded JPEG or PNG (up to 10 MiB). Pass the private original id to media_render.", input(fields{"base64": str}, "base64"), nil},
+		{"media_upload", "Upload a JPEG or PNG (up to 10 MiB) using either base64 or a public https url. Pass the private original id to media_render.", input(fields{"base64": str, "url": str}), nil},
 		{"media_render", "Render a private version from a media_upload id. Crop with width and height, optionally at x and y. resize sets the square output size in pixels. Output: webp (default) or jpeg. Use the returned version id for media_preview or media_publish.", input(fields{"id": str, "x": num, "y": num, "width": num, "height": num, "resize": num, "format": {Type: "string", Enum: []string{"jpeg", "webp"}}}, "id"), nil},
 		{"media_preview", "Preview a version using its media_render id, not the original upload id.", media, nil},
 		{"media_publish", "Publish a version using its media_render id, not the original upload id.", media, nil},
