@@ -2,7 +2,7 @@
 
 ![Micro · The CMS for AI agents](.github/assets/micro.jpg)
 
-[![v1.2.0](.github/assets/release.svg?v1.2.0)](https://github.com/qubeekio/micro/releases/tag/v1.2.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
+[![v1.3.0](.github/assets/release.svg?v1.3.0)](https://github.com/qubeekio/micro/releases/tag/v1.3.0) [![22 MCP tools](.github/assets/mcp.svg)](#connect-an-agent) [![Go 1.26+](.github/assets/go.svg)](#embed-the-core) [![Docker](.github/assets/docker.svg)](#docker-without-compose)
 
 [![SQLite](.github/assets/sqlite.svg)](#databases) [![PostgreSQL](.github/assets/postgresql.svg)](#databases) [![MySQL](.github/assets/mysql.svg)](#databases) [![MariaDB](.github/assets/mariadb.svg)](#databases)
 
@@ -24,8 +24,8 @@ Run these commands in the same terminal. `init` creates a project once. After th
 
 ```sh
 mkdir -m 700 my-site && cd my-site
-docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.2.0 init
-export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.2.0
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work ghcr.io/qubeekio/micro:1.3.0 init
+export MICRO_IMAGE=ghcr.io/qubeekio/micro:1.3.0
 docker compose up -d --wait
 curl -fsS http://127.0.0.1:8080/api/v1/articles
 ```
@@ -160,7 +160,7 @@ In the [initialized directory](#docker-compose), run this instead of `docker com
 docker run --rm --env-file .micro.env \
   -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 -p 127.0.0.1:8082:8082 \
   -v micro-data:/data -v "$PWD/collections:/config:ro" \
-  ghcr.io/qubeekio/micro:1.2.0
+  ghcr.io/qubeekio/micro:1.3.0
 ```
 
 Use a dedicated volume per site. If you bind a host directory to `/data`, make it writable by UID 1000.
@@ -185,7 +185,7 @@ For Debian 13, download the `linux-amd64` or `linux-arm64` archive and `SHA256SU
 ```sh
 sudo apt-get install libvips42t64 ca-certificates
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf "micro-v1.2.0-linux-$(dpkg --print-architecture).tar.gz"
+tar -xzf "micro-v1.3.0-linux-$(dpkg --print-architecture).tar.gz"
 sudo install -m 0755 micro /usr/local/bin/micro
 mkdir -m 700 my-site && cd my-site
 micro init
@@ -240,7 +240,7 @@ With `fallback: true`, a public filter on a localized unique field such as `slug
 
 ## Embed the core
 
-In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.2.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
+In your Go module, install the released core with `go get github.com/qubeekio/micro/core@v1.3.0`. Build with cgo, a C compiler, pkg-config and libvips development headers. No Micro server is required.
 
 Import `github.com/qubeekio/micro/core`. Use `core.Load()` for environment settings and `core.Open(cfg, core.Extension{})` for storage without HTTP listeners. Check errors and defer `runtime.Close()` after a successful open.
 

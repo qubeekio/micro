@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.0 (2026-12-23)
+
+- Accept a public HTTPS `url` in `media_upload` alongside `base64`, with SSRF checks, direct dialing of validated IPs, no redirects and a 10 MiB limit.
+- Add `micro media` CLI commands (`upload`, `render`, `publish`) targeting `APP_MANAGE_ADDR` without placing binary payloads in agent context.
+- Add an optional zero-dependency stdio MCP proxy (`examples/mcp-media-proxy/proxy.mjs`) that exposes `file_path` for local JPEG/PNG uploads.
+
+Existing `media_upload({ base64 })` callers and deployments need no configuration changes.
+
 ## v1.2.0 (2026-12-20)
 
 - Register embedded collection modules on a shared Micro runtime with `core.WithModule`.
