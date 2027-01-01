@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
-	github.com/davidbyttow/govips/v2 v2.20.0
+	github.com/davidbyttow/govips/v2 v2.21.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
